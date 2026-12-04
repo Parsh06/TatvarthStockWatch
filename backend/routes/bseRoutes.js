@@ -1484,9 +1484,12 @@ router.get('/board-meetings', verifyToken, async (req, res) => {
 });
 
 // ── PROTECTED: BSE Top Gainers/Losers ─────────────────────────────────────────
+const _bseGlSnapshotCache = new Map();
+
 router.get('/gainers-losers', verifyToken, async (req, res) => {
   const { GLtype = 'gainer', IndxGrp = 'AllMkt', IndxGrpval = 'AllMkt', orderby = 'all' } = req.query;
-  
+  const cacheKey = `${GLtype}:${IndxGrp}:${IndxGrpval}:${orderby}`;
+
   const params = {
     GLtype,
     IndxGrp,
@@ -1509,37 +1512,44 @@ router.get('/gainers-losers', verifyToken, async (req, res) => {
     } catch (err) {
       console.warn('[BSE Gainers/Losers primary error]', err.message);
     }
-    
+
     let table = data?.Table || (Array.isArray(data) ? data : []);
-    
-    // Fallback: If BSE API returns 403 or empty, fetch from NSE and map to BSE Table format
-    if (table.length === 0) {
+    let stale = false;
+
+    if (table.length > 0) {
+      _bseGlSnapshotCache.set(cacheKey, { table, updatedAt: Date.now() });
+      // Persist pure BSE snapshot in MongoDB asynchronously for cold-boot resilience
+      (async () => {
+        try {
+          const { getDb } = require('../lib/mongoClient');
+          const db = await getDb();
+          await db.collection('bse_movers_snapshots').updateOne(
+            { _id: `bse_${cacheKey}` },
+            { $set: { table, updatedAt: new Date() } },
+            { upsert: true }
+          );
+        } catch {}
+      })();
+    } else if (_bseGlSnapshotCache.has(cacheKey)) {
+      table = _bseGlSnapshotCache.get(cacheKey).table;
+      stale = true;
+    } else {
       try {
-        const nseType = GLtype === 'loser' ? 'loser' : 'gainer';
-        const nseResult = await getNseGainersLosers(nseType, 'allSec');
-        const nseRows = nseResult?.data || [];
-        if (nseRows.length > 0) {
-          table = nseRows.map(r => ({
-            scrip_cd: r.symbol,
-            LONG_NAME: r.symbol,
-            scripname: r.symbol,
-            scrip_grp: 'A',
-            ltradert: r.ltp,
-            change_val: r.percentChange ? +((r.ltp * r.percentChange / 100).toFixed(2)) : 0,
-            change_percent: r.percentChange,
-            trd_vol: r.volume,
-            URL: `https://www.nseindia.com/get-quotes/equity?symbol=${encodeURIComponent(r.symbol)}`
-          }));
+        const { getDb } = require('../lib/mongoClient');
+        const db = await getDb();
+        const doc = await db.collection('bse_movers_snapshots').findOne({ _id: `bse_${cacheKey}` });
+        if (doc && Array.isArray(doc.table) && doc.table.length > 0) {
+          table = doc.table;
+          stale = true;
+          _bseGlSnapshotCache.set(cacheKey, { table, updatedAt: Date.now() });
         }
-      } catch (nseErr) {
-        console.warn('[BSE Gainers/Losers NSE fallback error]', nseErr.message);
-      }
+      } catch {}
     }
 
-    res.json({ Table: table });
+    res.json({ Table: table, exchange: 'BSE', stale });
   } catch (e) {
     console.error('[BSE Gainers/Losers]', e.message);
-    res.json({ Table: [] });
+    res.json({ Table: [], exchange: 'BSE', stale: true });
   }
 });
 

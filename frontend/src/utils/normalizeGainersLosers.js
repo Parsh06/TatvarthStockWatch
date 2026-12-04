@@ -17,6 +17,35 @@ export function normalizeBseData(row) {
   }
 }
 
+function parseIndianNumber(val, defaultMultiplierForPlainNumber = 1) {
+  if (typeof val === 'number') {
+    return isNaN(val) ? 0 : val * defaultMultiplierForPlainNumber
+  }
+  if (val === null || val === undefined) return 0
+  const str = String(val).trim()
+  if (!str || str === '-' || str === '—') return 0
+
+  const cleaned = str.replace(/,/g, '')
+  const match = cleaned.match(/^(-?\d+(?:\.\d+)?)\s*([a-zA-Z]+)?$/)
+  if (!match) {
+    const num = parseFloat(cleaned)
+    return isNaN(num) ? 0 : num * defaultMultiplierForPlainNumber
+  }
+
+  const num = parseFloat(match[1])
+  if (isNaN(num)) return 0
+
+  const unit = (match[2] || '').toLowerCase()
+  if (unit === 'k') return Math.round(num * 1000)
+  if (unit === 'l' || unit === 'lac' || unit === 'lacs' || unit === 'lakh' || unit === 'lakhs') {
+    return Math.round(num * 100000)
+  }
+  if (unit === 'cr' || unit === 'crs' || unit === 'crore' || unit === 'crores') {
+    return Math.round(num * 10000000)
+  }
+  return num * defaultMultiplierForPlainNumber
+}
+
 /**
  * Normalizes raw NSE gainers/losers row into a canonical object structure.
  * Headers: Symbol | Open | High | Low | Prev. Close | LTP | %chng | Volume (Shares) | Value (₹ Lakhs) | CA
@@ -30,12 +59,13 @@ export function normalizeNseData(row) {
   const prevPrice = typeof row.prev_price === 'number' && !isNaN(row.prev_price) ? row.prev_price : (parseFloat(String(row.prevPrice || row.prev_price || 0).replace(/,/g, '')) || 0)
   const ltpVal = typeof row.ltp === 'number' && !isNaN(row.ltp) ? row.ltp : (parseFloat(String(row.ltp || 0).replace(/,/g, '')) || 0)
   const perChangeVal = typeof row.perChange === 'number' && !isNaN(row.perChange) ? row.perChange : (parseFloat(String(row.perChange || row.perChangeRaw || row.percentChange || 0).replace(/,/g, '')) || 0)
-  const volumeVal = typeof row.trade_quantity === 'number' && !isNaN(row.trade_quantity) ? row.trade_quantity : (parseInt(String(row.tradeQuantity || row.trade_quantity || row.volume || 0).replace(/,/g, ''), 10) || 0)
-  
-  // Value (turnover * 100000 or raw value / totalTradedValue)
-  const rawTurnover = row.turnover ?? row.turnover_lakhs ?? row.turnoverInLakhs ?? 0
-  const rawVal = row.value ?? row.totalTradedValue ?? (rawTurnover ? rawTurnover * 100000 : 0)
-  const valueVal = typeof rawVal === 'number' && !isNaN(rawVal) ? rawVal : (parseFloat(String(rawVal || 0).replace(/,/g, '')) || 0)
+  const volumeVal = parseIndianNumber(row.tradeQuantity ?? row.trade_quantity ?? row.volume ?? 0, 1)
+
+  const rawExplicitVal = row.value ?? row.totalTradedValue
+  const rawTurnover = row.turnover ?? row.turnover_lakhs ?? row.turnoverInLakhs
+  const valueVal = rawExplicitVal !== undefined && rawExplicitVal !== null
+    ? parseIndianNumber(rawExplicitVal, 1)
+    : parseIndianNumber(rawTurnover ?? 0, 100000)
 
   // CA (Corporate Action date or purpose)
   let caVal = '-'

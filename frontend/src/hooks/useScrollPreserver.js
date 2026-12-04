@@ -47,6 +47,14 @@ export function useScrollPreserver(dataDependency) {
     }
   }, [])
 
+  // Explicitly reset scroll to top when switching views/tabs/filters
+  const resetScroll = useCallback(() => {
+    savedScrollTop.current = 0
+    if (containerRef.current) {
+      containerRef.current.scrollTop = 0
+    }
+  }, [])
+
   // Restore scroll in layout phase before browser paint
   useLayoutEffect(() => {
     if (containerRef.current && savedScrollTop.current > 0) {
@@ -66,6 +74,7 @@ export function useScrollPreserver(dataDependency) {
   return {
     containerRef,
     snapshotScroll,
+    resetScroll,
     handleScroll,
     handleMouseEnter,
     handleMouseLeave,

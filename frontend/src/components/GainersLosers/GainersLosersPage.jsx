@@ -53,6 +53,7 @@ export default function GainersLosersPage() {
   const [loading, setLoading] = useState(true) // Initial screen load only
   const [isRefreshing, setIsRefreshing] = useState(false) // Silent background updates
   const [downloading, setDownloading] = useState(false)
+  const [isSnapshot, setIsSnapshot] = useState(false)
   const [error, setError] = useState(null)
   const [lastRefreshed, setLastRefreshed] = useState(new Date())
 
@@ -66,6 +67,7 @@ export default function GainersLosersPage() {
     handleMouseEnter,
     handleMouseLeave,
     snapshotScroll,
+    resetScroll,
     isInteractingRef
   } = useScrollPreserver(data)
 
@@ -77,15 +79,20 @@ export default function GainersLosersPage() {
     const controller = new AbortController()
     abortControllerRef.current = controller
 
-    if (isInitial || data.length === 0) {
+    if (isInitial) {
+      // Clear previous exchange/type dataset immediately so cross-exchange rows never bleed over
+      setData([])
+      setIsSnapshot(false)
+      resetScroll()
+      setLoading(true)
+    } else if (data.length === 0) {
       setLoading(true)
     } else {
       setIsRefreshing(true)
+      // Capture exact scroll position right before background refresh
+      snapshotScroll()
     }
     setError(null)
-
-    // Capture exact scroll position right before data changes
-    snapshotScroll()
 
     try {
       if (exchange === 'BSE') {
@@ -95,9 +102,7 @@ export default function GainersLosersPage() {
         if (controller.signal.aborted) return
 
         const rawList = res?.Table || []
-        const normalized = rawList
-          .map(normalizeBseData)
-          .filter(Boolean)
+        const normalized = [...rawList.map(normalizeBseData).filter(Boolean)]
 
         // Sorting: Gainers descending, Losers ascending by percentChange
         if (type === 'gainer') {
@@ -106,6 +111,7 @@ export default function GainersLosersPage() {
           normalized.sort((a, b) => a.percentChange - b.percentChange)
         }
 
+        setIsSnapshot(Boolean(res?.stale))
         setData(normalized)
       } else {
         // NSE request passing both index=gainers/loosers and category params for remote/local compatibility
@@ -117,7 +123,7 @@ export default function GainersLosersPage() {
 
         let normalized = []
         if (Array.isArray(res?.data)) {
-          normalized = res.data
+          normalized = [...res.data]
         } else {
           let rawList = []
           if (res?.[nseCategory]?.data) {
@@ -137,6 +143,7 @@ export default function GainersLosersPage() {
           normalized.sort((a, b) => a.percentChange - b.percentChange)
         }
 
+        setIsSnapshot(Boolean(res?.stale))
         setData(normalized)
       }
 
@@ -368,10 +375,21 @@ export default function GainersLosersPage() {
           
           {/* Card Header with Dynamic Title & Single Download Button */}
           <div className="bg-slate-50 dark:bg-white/5 border-b border-border px-6 py-4 font-semibold flex items-center justify-between sticky top-0 z-20">
-            <div className="flex items-center gap-2.5">
+            <div className="flex flex-wrap items-center gap-2.5">
               <span className="text-textPrimary tracking-tight font-semibold">
                 {exchange} {type === 'gainer' ? 'Gainers' : 'Losers'} {exchange === 'NSE' ? `(${activeCategoryLabel})` : ''}
               </span>
+              {!loading && data.length > 0 && (
+                <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-slate-200/70 dark:bg-white/10 text-textSecondary border border-border tabular-nums">
+                  {data.length.toLocaleString('en-IN')} {data.length === 1 ? 'stock' : 'stocks'}
+                </span>
+              )}
+              {isSnapshot && (
+                <span className="inline-flex items-center gap-1 text-[11px] font-medium text-amber-700 dark:text-amber-400 bg-amber-500/10 px-2 py-0.5 rounded-full border border-amber-500/20">
+                  <Clock className="w-3 h-3" />
+                  Exchange Snapshot
+                </span>
+              )}
               {isRefreshing && (
                 <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-primary bg-primary/10 px-2 py-0.5 rounded-full border border-primary/20">
                   <span className="w-1.5 h-1.5 rounded-full bg-primary animate-ping" />
