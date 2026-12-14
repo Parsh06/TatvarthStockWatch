@@ -138,74 +138,237 @@ async function scrapeBulkDealsAspxDirect() {
 }
 
 // ── Data Fetchers ─────────────────────────────────────────────────────────────
+let _lastIndicesSnapshot = null;
 
-/** 1. Primary Market Indices (Sensex, Nifty 50, Bankex, Focused IT) */
-async function fetchIndices() {
+const NSE_KEY_INDICES = new Set([
+  'NIFTY 50',
+  'NIFTY BANK',
+  'NIFTY NEXT 50',
+  'NIFTY MIDCAP 100',
+  'NIFTY SMALLCAP 100',
+  'INDIA VIX',
+  'NIFTY IT',
+  'NIFTY AUTO',
+  'NIFTY PHARMA',
+  'NIFTY FMCG',
+  'NIFTY METAL',
+  'NIFTY FINANCIAL SERVICES',
+  'NIFTY PSU BANK',
+  'NIFTY ENERGY',
+  'NIFTY REALTY',
+  'NIFTY HEALTHCARE INDEX',
+  'NIFTY OIL & GAS',
+  'NIFTY INFRASTRUCTURE',
+  'NIFTY MEDIA',
+]);
+
+const NSE_INDEX_HEADERS = {
+  'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+  'Accept': 'application/json, text/plain, */*',
+  'Accept-Language': 'en-US,en;q=0.9',
+  'Accept-Encoding': 'gzip, deflate, br',
+  'Referer': 'https://www.nseindia.com/market-data/live-market-indices',
+  'sec-ch-ua': '"Google Chrome";v="131", "Chromium";v="131", "Not_A Brand";v="24"',
+  'sec-ch-ua-mobile': '?0',
+  'sec-ch-ua-platform': '"Windows"',
+  'Sec-Fetch-Dest': 'empty',
+  'Sec-Fetch-Mode': 'cors',
+  'Sec-Fetch-Site': 'same-origin',
+  'Connection': 'keep-alive',
+};
+
+function parseMktCapBoardList(raw, category) {
+  const rows = Array.isArray(raw?.RealTime) ? raw.RealTime : [];
+  return rows.map(item => {
+    const name = String(item.IndexName || item.INDX_CD || '').trim();
+    const val  = parseFloat(String(item.Curvalue ?? 0).replace(/,/g, '')) || 0;
+    const chg  = parseFloat(String(item.Chg ?? 0).replace(/,/g, '')) || 0;
+    const pchg = parseFloat(String(item.ChgPer ?? 0).replace(/[,%]/g, '')) || 0;
+    return { name, value: val, change: chg, changePercent: pchg, exchange: 'BSE', category };
+  }).filter(i => i.name && i.value > 0);
+}
+
+/** 1. Primary Market Indices + BSE & NSE Sectoral Indices */
+async function fetchIndices(force = false) {
   const CACHE_KEY = 'dashboard:indices';
-  const cached = fromCache(CACHE_KEY, 30_000);
-  if (cached) return cached;
+  if (!force) {
+    const cached = fromCache(CACHE_KEY, 30_000);
+    if (cached) return cached;
+  }
 
-  let bseNormalized = [];
-  try {
-    let raw = await bseGet('https://api.bseindia.com/RealTimeBseIndiaAPI/api/GetSensexDatanew/w', {}, 4_000);
+  // Warm BSE cookies quickly (capped at 3s so it never stalls the dashboard)
+  const bseCookie = await Promise.race([
+    getBseCookies().catch(() => ''),
+    new Promise(resolve => setTimeout(() => resolve(''), 3000)),
+  ]);
+  const bseHdr = bseCookie ? { Cookie: bseCookie } : {};
+
+  // Fetch BSE Broad, BSE Sectors, BSE RealTime Sensex, and NSE AllIndices in parallel
+  const [bseBroadRes, bseSectorRes, bseSensexRes, nseRes] = await Promise.allSettled([
+    bseGet('https://api.bseindia.com/BseIndiaAPI/api/MktCapBoard/w?cat=1&type=2', {}, 7_000, bseHdr),
+    bseGet('https://api.bseindia.com/BseIndiaAPI/api/MktCapBoard/w?cat=2&type=2', {}, 7_000, bseHdr),
+    bseGet('https://api.bseindia.com/RealTimeBseIndiaAPI/api/GetSensexDatanew/w', {}, 6_000, bseHdr),
+    axios.get('https://www.nseindia.com/api/allIndices', {
+      headers: NSE_INDEX_HEADERS,
+      timeout: 7_000,
+      validateStatus: (s) => s === 200,
+    }),
+  ]);
+
+  const bseBroad = bseBroadRes.status === 'fulfilled' ? parseMktCapBoardList(bseBroadRes.value, 'broad') : [];
+  const bseSectors = bseSectorRes.status === 'fulfilled' ? parseMktCapBoardList(bseSectorRes.value, 'sector') : [];
+
+  let bseRealtime = [];
+  if (bseSensexRes.status === 'fulfilled') {
+    let raw = bseSensexRes.value;
     if (typeof raw === 'string') {
       try { raw = JSON.parse(raw); } catch { raw = []; }
     }
     const list = Array.isArray(raw) ? raw : (Array.isArray(raw?.Table) ? raw.Table : []);
-    bseNormalized = list.map(item => {
+    bseRealtime = list.map(item => {
       const name = (item.indxnm || item.indexname || item.name || '').trim();
       const val  = parseFloat(String(item.ltp || item.currentValue || item.val || 0).replace(/,/g, '')) || 0;
       const chg  = parseFloat(String(item.chg || item.change || 0).replace(/,/g, '')) || 0;
       const pchg = parseFloat(String(item.perchg || item.perChange || item.pChange || 0).replace(/[,%]/g, '')) || 0;
-      return { name, value: val, change: chg, changePercent: pchg };
+      return {
+        name,
+        value: val,
+        change: chg,
+        changePercent: pchg,
+        exchange: 'BSE',
+        category: name.toUpperCase().includes('SENSEX') ? 'broad' : 'sector',
+      };
     }).filter(i => i.name && i.value > 0);
-  } catch (err) {
-    bseNormalized = [];
   }
 
-  // Fetch NIFTY 50 in parallel for benchmark parity
-  let nifty50 = null;
-  try {
-    const res = await axios.get('https://query1.finance.yahoo.com/v8/finance/chart/%5ENSEI?interval=1d&range=1d', {
-      headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' },
-      timeout: 4_000
-    });
-    const meta = res.data?.chart?.result?.[0]?.meta;
-    if (meta?.regularMarketPrice) {
-      const val = meta.regularMarketPrice;
-      const prev = meta.chartPreviousClose || val;
-      const chg = +(val - prev).toFixed(2);
-      const pchg = prev ? +((chg / prev) * 100).toFixed(2) : 0;
-      nifty50 = { name: 'NIFTY 50', value: val, change: chg, changePercent: pchg };
-    }
-  } catch (e) {
-    // Yahoo fallback non-critical
+  let nseIndices = [];
+  if (nseRes.status === 'fulfilled' && Array.isArray(nseRes.value?.data?.data)) {
+    nseIndices = nseRes.value.data.data
+      .filter(item => item && NSE_KEY_INDICES.has(String(item.index || '').trim().toUpperCase()))
+      .map(item => {
+        const name = String(item.index || '').trim();
+        const val  = parseFloat(item.last) || 0;
+        const chg  = parseFloat(item.variation) || 0;
+        const pchg = parseFloat(item.percentChange) || 0;
+        const isBroad = ['NIFTY 50', 'NIFTY NEXT 50', 'NIFTY MIDCAP 100', 'NIFTY SMALLCAP 100', 'INDIA VIX'].includes(name.toUpperCase());
+        return {
+          name,
+          value: val,
+          change: +chg.toFixed(2),
+          changePercent: +pchg.toFixed(2),
+          exchange: 'NSE',
+          category: isBroad ? 'broad' : 'sector',
+        };
+      })
+      .filter(i => i.name && i.value > 0);
   }
 
-  // Assemble indices list: SENSEX, NIFTY 50, BANKEX, Focused IT
-  let result = [];
-  const sensex = bseNormalized.find(i => i.name.toUpperCase().includes('SENSEX'));
-  const bankex = bseNormalized.find(i => i.name.toUpperCase().includes('BANKEX'));
-  const it = bseNormalized.find(i => i.name.toUpperCase().includes('IT'));
-
-  if (sensex) result.push(sensex);
-  if (nifty50) result.push(nifty50);
-  if (bankex) result.push(bankex);
-  if (it) result.push(it);
-
-  // If any missing, add remaining from bseNormalized
-  for (const item of bseNormalized) {
-    if (!result.some(r => r.name === item.name)) {
-      result.push(item);
+  // Merge BSE sources cleanly
+  const allBse = [];
+  const seenBse = new Set();
+  for (const item of [...bseRealtime, ...bseBroad, ...bseSectors]) {
+    const key = item.name.replace(/\s+/g, ' ').trim().toUpperCase();
+    if (!seenBse.has(key)) {
+      seenBse.add(key);
+      allBse.push(item);
     }
   }
 
-  if (!result.length) {
+  // Always verify core benchmarks (SENSEX, NIFTY 50, BANK) via Yahoo if missing
+  const hasSensex = allBse.some(i => i.name.toUpperCase() === 'BSE SENSEX' || i.name.toUpperCase().includes('SENSEX'));
+  const hasNifty50 = nseIndices.some(i => i.name.toUpperCase() === 'NIFTY 50');
+  const hasBank = allBse.some(i => i.name.toUpperCase().includes('BANKEX')) || nseIndices.some(i => i.name.toUpperCase() === 'NIFTY BANK');
+
+  let yahooFallback = [];
+  if (!hasSensex || !hasNifty50 || !hasBank) {
     const { getYahooIndices } = require('../lib/apiClients');
-    result = await getYahooIndices().catch(() => []);
+    yahooFallback = await getYahooIndices().catch(() => []);
   }
+
+  // Recover BSE sectors/broad indices from snapshot if BSE API temporarily returned empty
+  let recoveredBse = [];
+  if (allBse.length < 3) {
+    let snap = _lastIndicesSnapshot;
+    if (!snap) {
+      try {
+        const { getDb } = require('../lib/mongoClient');
+        const db = await getDb();
+        const doc = await db.collection('market_indices_snapshot').findOne({ _id: 'latest' });
+        if (doc && Array.isArray(doc.items)) snap = doc.items;
+      } catch {}
+    }
+    if (Array.isArray(snap)) {
+      recoveredBse = snap.filter(i => i.exchange === 'BSE');
+    }
+  }
+
+  const bsePool = allBse.length >= 3 ? allBse : [...allBse, ...recoveredBse];
+  const nsePool = nseIndices;
+
+  // Assemble priority-ordered list:
+  // Top 4 Benchmarks: SENSEX, NIFTY 50, BSE BANKEX (or NIFTY BANK), BSE Information Technology / Focused IT (or NIFTY IT)
+  const result = [];
+  const seenNames = new Set();
+  const pushUnique = (item) => {
+    if (!item || !item.name || !item.value) return;
+    const normKey = item.name.replace(/\s+/g, ' ').trim().toUpperCase();
+    // Treat 'S&P BSE SENSEX' and 'BSE SENSEX' as aliases so SENSEX never duplicates
+    const aliasKey = normKey.includes('SENSEX') && !normKey.includes('50') && !normKey.includes('NEXT') && !normKey.includes('SIXTY') && !normKey.includes('EQUAL')
+      ? 'BSE_SENSEX_BENCHMARK'
+      : normKey;
+    if (!seenNames.has(aliasKey)) {
+      seenNames.add(aliasKey);
+      result.push({
+        name: item.name.replace(/\s+/g, ' ').trim(),
+        value: Number(item.value),
+        change: Number(item.change || 0),
+        changePercent: Number(item.changePercent || 0),
+        exchange: item.exchange || (normKey.includes('NIFTY') || normKey.includes('VIX') ? 'NSE' : 'BSE'),
+        category: item.category || 'broad',
+      });
+    }
+  };
+
+  const findItem = (pool, matcher) => pool.find(i => matcher(i.name.toUpperCase()));
+
+  const sensexPrimary = findItem(bsePool, n => n === 'BSE SENSEX')
+    || findItem(yahooFallback, n => n.includes('SENSEX'));
+  const nifty50Primary = findItem(nsePool, n => n === 'NIFTY 50')
+    || findItem(yahooFallback, n => n === 'NIFTY 50');
+  const bankPrimary = findItem(bsePool, n => n.includes('BANKEX'))
+    || findItem(nsePool, n => n === 'NIFTY BANK')
+    || findItem(yahooFallback, n => n === 'NIFTY BANK');
+  const itPrimary = findItem(bsePool, n => n === 'BSE INFORMATION TECHNOLOGY')
+    || findItem(bsePool, n => n.includes('FOCUSED IT'))
+    || findItem(nsePool, n => n === 'NIFTY IT')
+    || findItem(bsePool, n => n.includes('HEALTHCARE'));
+
+  pushUnique(sensexPrimary);
+  pushUnique(nifty50Primary);
+  pushUnique(bankPrimary);
+  pushUnique(itPrimary);
+
+  // Append remaining BSE broad/sector indices and NSE benchmarks/sectors
+  for (const item of bsePool) pushUnique(item);
+  for (const item of nsePool) pushUnique(item);
+  for (const item of yahooFallback) pushUnique(item);
 
   if (!result.length) throw new Error('Indices unavailable');
+
+  if (result.length >= 5) {
+    _lastIndicesSnapshot = result;
+    (async () => {
+      try {
+        const { getDb } = require('../lib/mongoClient');
+        const db = await getDb();
+        await db.collection('market_indices_snapshot').updateOne(
+          { _id: 'latest' },
+          { $set: { items: result, updatedAt: new Date() } },
+          { upsert: true }
+        );
+      } catch {}
+    })();
+  }
 
   toCache(CACHE_KEY, result, 30_000);
   return result;
@@ -585,7 +748,7 @@ async function getGlobalMarketData(options = {}) {
         dealsResult,
         fiiDiiResult,
       ] = await Promise.all([
-        safe('indices',          fetchIndices),
+        safe('indices',          () => fetchIndices(force)),
         safe('announcementStats', fetchAnnouncementStatsAndCategories),
         safe('marketMovers',     fetchMarketMovers),
         safe('ipo',              fetchIpo),
@@ -765,4 +928,4 @@ async function getDashboardOverview(uid, options = {}) {
   };
 }
 
-module.exports = { getDashboardOverview };
+module.exports = { getDashboardOverview, fetchIndices };
