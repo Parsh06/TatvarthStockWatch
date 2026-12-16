@@ -689,8 +689,8 @@ function computeRiskEvaluation(verifiedRecord, peerStats, financialMetrics) {
     flags.push({
       severity: 'Medium',
       category: 'Governance',
-      title: 'Litigation, Related-Party & Tax Schedules Unextracted',
-      detail: 'RHP legal proceedings, promoter lease agreements, and tax disputes are not present in summary feeds; independent RHP check required before investing.',
+      title: 'Legal, Tax & Related-Party Review Incomplete',
+      detail: 'The RHP litigation, tax dispute, and related-party schedules have not been extracted from summary disclosures. Potential exposure cannot be assessed until the relevant RHP schedules are reviewed.',
       evidenceIds: [],
     });
   }

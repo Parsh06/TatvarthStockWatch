@@ -23,8 +23,8 @@ const GROQ_MODELS_URL = 'https://api.groq.com/openai/v1/models';
 // Groq model cascade — active verified models (deprecated Llama 3.x developer IDs removed)
 const GROQ_MODELS = [
   'openai/gpt-oss-120b',     // Primary: Deep reasoning, 131k context, strict json_schema support
-  'openai/gpt-oss-20b',      // Tier 2: Fast fallback, strict json_schema support
-  'qwen/qwen3.8-27b',        // Tier 3: Reasoning fallback
+  'qwen/qwen3.8-27b',        // Tier 2: Reliable strict json_schema reasoning fallback
+  'openai/gpt-oss-20b',      // Tier 3: Fast compact fallback
 ];
 
 let _verifiedGroqModelSet = null;
@@ -75,7 +75,8 @@ async function verifyGroqModelsAvailability(force = false) {
 async function callGroqModel(apiKey, modelName, prompt, timeout = 15000, options = {}) {
   const t0 = Date.now();
   try {
-    const defaultMax = options.jsonSchema ? 5500 : (modelName.includes('qwen') ? 1600 : 2800);
+    const isGptOss = modelName.includes('gpt-oss');
+    const defaultMax = options.jsonSchema ? (isGptOss ? 8192 : 5500) : (modelName.includes('qwen') ? 1600 : 2800);
     const maxTokens = options.maxTokens || defaultMax;
     const messages = [];
     if (options.systemPrompt) {
@@ -102,6 +103,12 @@ async function callGroqModel(apiKey, modelName, prompt, timeout = 15000, options
       max_completion_tokens: maxTokens,
     };
 
+    // Reasoning models on Groq consume reasoning tokens inside max_completion_tokens;
+    // keep reasoning concise during strict JSON generation so the JSON payload never truncates.
+    if (isGptOss && (options.jsonSchema || options.reasoningEffort)) {
+      requestBody.reasoning_effort = options.reasoningEffort || 'low';
+    }
+
     const response = await axios.post(GROQ_API_URL, requestBody, {
       headers: {
         'Authorization': 'Bearer ' + apiKey,
@@ -125,8 +132,11 @@ async function callGroqModel(apiKey, modelName, prompt, timeout = 15000, options
     const errCode = err?.response?.data?.error?.code;
     const errMsg = err?.response?.data?.error?.message || err?.message || 'Unknown error';
     const isRateLimited = statusCode === 429 || statusCode === 503;
-    // Allow json_validate_failed 400s to cascade to fallback models; block only auth errors or malformed request schemas
-    const isOutputValidationFail = statusCode === 400 && (errCode === 'json_validate_failed' || /failed to validate json/i.test(errMsg));
+    // Allow json_validate_failed / truncated output 400s to cascade to fallback models; block only auth or bad request config
+    const isOutputValidationFail = statusCode === 400 && (
+      errCode === 'json_validate_failed' ||
+      /failed to validate json|max completion tokens reached|does not validate/i.test(errMsg)
+    );
     const fatalConfigOrSchema = statusCode === 401 || statusCode === 403 || (statusCode === 400 && !isOutputValidationFail);
 
     return {

@@ -18,6 +18,7 @@ const {
   IPO_ANALYST_SYSTEM_PROMPT,
   IPO_REPORT_STRICT_SCHEMA,
   buildIpoAnalysisPrompt,
+  finalizeIpoReport,
 } = require('./prompts');
 const { callGroq, GROQ_MODELS } = require('./providers/grokProvider');
 const { safeParseJson } = require('./aiSummarizer');
@@ -79,8 +80,70 @@ async function releaseLock(db, lockKey) {
 }
 
 /**
- * Validates parsed LLM report structure (Ajv) and factual provenance (evidenceMap).
- * Enforces Risk Override & Insufficient Data verdict rules.
+ * Strips any leaked internal evidence IDs, reconciliation codes, or JSON variable names from
+ * investor-facing narrative prose while rescuing valid cited IDs into evidenceIdsTarget.
+ */
+function sanitizeNarrativeText(text, evidenceMap = {}, evidenceIdsTarget = null) {
+  if (typeof text !== 'string' || !text.trim()) return text;
+  let cleaned = text;
+
+  // 1. Rescue & remove parenthetical or bracketed EV_* / CF_* / REC_* tags e.g. "(EV_VAL_POST_PE, EV_PRICE_UPPER)" or "[EV_...]"
+  cleaned = cleaned.replace(/\s*[\(\[]\s*(?:EV|CF|REC)_[A-Z0-9_]+(?:\s*,\s*(?:EV|CF|REC)_[A-Z0-9_]+)*\s*[\)\]]/g, (match) => {
+    if (Array.isArray(evidenceIdsTarget)) {
+      const tokens = match.match(/EV_[A-Z0-9_]+/g) || [];
+      for (const id of tokens) {
+        if (Object.prototype.hasOwnProperty.call(evidenceMap, id) && !evidenceIdsTarget.includes(id)) {
+          evidenceIdsTarget.push(id);
+        }
+      }
+    }
+    return '';
+  });
+
+  // 2. Remove stray standalone EV_* / REC_* tokens or JSON property references like "(peerSummary.meaningfulPeerCount = 0)"
+  cleaned = cleaned.replace(/\bEV_[A-Z0-9_]+\b/g, (id) => {
+    if (Array.isArray(evidenceIdsTarget) && Object.prototype.hasOwnProperty.call(evidenceMap, id) && !evidenceIdsTarget.includes(id)) {
+      evidenceIdsTarget.push(id);
+    }
+    return '';
+  });
+  cleaned = cleaned.replace(/\bREC_\d+_[A-Z0-9_]+\b/g, 'valuation basis check');
+  cleaned = cleaned.replace(/\(\s*(?:peerSummary|liveMarket|deterministicResult|verifiedRecord)\.[a-zA-Z0-9_.]+(?:\s*=\s*[^)]+)?\s*\)/g, '');
+  cleaned = cleaned.replace(/\b(?:peerSummary|liveMarket|deterministicResult|verifiedRecord)\.[a-zA-Z0-9_.]+\b/g, 'available data');
+
+  // 3. Replace speculative "hidden liabilities" language when schedules are simply unextracted
+  cleaned = cleaned.replace(
+    /(?:which\s+)?could\s+pose\s+hidden\s+liabilities/gi,
+    'leaving potential legal or related-party exposure unassessed until reviewed'
+  );
+  cleaned = cleaned.replace(/\bhidden\s+liabilities\b/gi, 'unassessed exposures');
+
+  // 4. Clean spacing and dangling punctuation
+  return cleaned
+    .replace(/\(\s*,?\s*\)/g, '')
+    .replace(/\[\s*,?\s*\]/g, '')
+    .replace(/\s+([.,;:])/g, '$1')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
+/**
+ * Classifies risk topic buckets to eliminate duplicate risk cards across deterministic + LLM checks.
+ */
+function getRiskTopicKey(risk) {
+  const blob = `${risk?.title || ''} ${risk?.detail || ''}`.toLowerCase();
+  if (/cash conversion|operating cash flow|\bcfo\b|\bfcf\b|cash flow/.test(blob)) return 'cash_conversion';
+  if (/litigation|related-party|tax schedule|governance schedule|legal proceedings/.test(blob)) return 'litigation_governance';
+  if (/peer comparable|no meaningful peer|meaningful sector peers|valuation benchmark|peer comparison/.test(blob)) return 'peer_comparables';
+  if (/leverage|debt\/equity|debt-to-equity|rising interim borrowing/.test(blob)) return 'leverage';
+  if (/offer-for-sale|\bofs\b|selling shareholders/.test(blob)) return 'ofs_structure';
+  if (/geographic|concentration|regional/.test(blob)) return 'concentration';
+  return null;
+}
+
+/**
+ * Validates parsed LLM report structure (Ajv + v5.1 finalizeIpoReport numeric & citation grounding).
+ * Enforces consistency checks, prose sanitization, Risk Override & deduplication.
  */
 function verifyEvidenceClaims(parsedReport, verifiedRecord, deterministicResult) {
   const schemaValid = validateReportSchema(parsedReport);
@@ -93,28 +156,67 @@ function verifyEvidenceClaims(parsedReport, verifiedRecord, deterministicResult)
     };
   }
 
+  // Run v5.1 strict evidence + figure grounding + duplicate risk filter + flattening
+  const finalized = finalizeIpoReport(parsedReport, verifiedRecord, deterministicResult);
+  if (!finalized.ok) {
+    return {
+      valid: false,
+      schemaErrors: null,
+      verificationFeedback: finalized.feedback,
+      unsupportedClaims: [finalized.feedback],
+      sanitizedReport: null,
+    };
+  }
+
   const evidenceMap = verifiedRecord.evidenceMap || {};
   const unsupportedClaims = [];
-  const allCited = new Set();
+  const allCited = new Set(finalized.report.citedEvidenceIds || []);
+  const sanitized = JSON.parse(JSON.stringify(finalized.report));
 
-  const checkIds = (ids, loc) => {
-    if (!Array.isArray(ids)) return;
-    for (const id of ids) {
-      allCited.add(id);
-      if (!Object.prototype.hasOwnProperty.call(evidenceMap, id)) {
-        unsupportedClaims.push(`${loc}:${id}`);
+  // Secondary safety pass on prose (removes any residual EV_*, REC_*, "hidden liabilities")
+  sanitized.executiveSummary = (sanitized.executiveSummary || []).map(item => {
+    const ids = Array.isArray(item.evidenceIds) ? [...item.evidenceIds] : [];
+    const cleanStmt = sanitizeNarrativeText(item.statement, evidenceMap, ids);
+    ids.forEach(id => allCited.add(id));
+    return { ...item, statement: cleanStmt, evidenceIds: ids };
+  });
+
+  if (sanitized.fundamentalAssessment) {
+    const fIds = Array.isArray(sanitized.fundamentalAssessment.evidenceIds) ? [...sanitized.fundamentalAssessment.evidenceIds] : [];
+    for (const k of ['businessModelThesis', 'revenueAndProfitQuality', 'balanceSheetAndCashFlow', 'valuationVsPeers', 'promoterAndObjects']) {
+      if (sanitized.fundamentalAssessment[k]) {
+        sanitized.fundamentalAssessment[k] = sanitizeNarrativeText(sanitized.fundamentalAssessment[k], evidenceMap, fIds);
       }
     }
-  };
+    fIds.forEach(id => allCited.add(id));
+    sanitized.fundamentalAssessment.evidenceIds = fIds;
+  }
 
-  parsedReport.executiveSummary.forEach((item, idx) => checkIds(item.evidenceIds, `executiveSummary[${idx}]`));
-  checkIds(parsedReport.fundamentalAssessment.evidenceIds, 'fundamentalAssessment');
-  checkIds(parsedReport.demandAndGmpInterpretation.evidenceIds, 'demandAndGmpInterpretation');
-  parsedReport.riskAssessments.forEach((r, idx) => checkIds(r.evidenceIds, `riskAssessments[${idx}]`));
-  checkIds(parsedReport.citedEvidenceIds, 'citedEvidenceIds');
+  if (sanitized.demandAndGmpInterpretation) {
+    const dIds = Array.isArray(sanitized.demandAndGmpInterpretation.evidenceIds) ? [...sanitized.demandAndGmpInterpretation.evidenceIds] : [];
+    for (const k of ['subscriptionTakeaway', 'gmpCaveatAndContext', 'categoryAllocationNote']) {
+      if (sanitized.demandAndGmpInterpretation[k]) {
+        sanitized.demandAndGmpInterpretation[k] = sanitizeNarrativeText(sanitized.demandAndGmpInterpretation[k], evidenceMap, dIds);
+      }
+    }
+    dIds.forEach(id => allCited.add(id));
+    sanitized.demandAndGmpInterpretation.evidenceIds = dIds;
+  }
 
-  // Deep copy so caller never mutates validated object inadvertently
-  const sanitized = JSON.parse(JSON.stringify(parsedReport));
+  if (sanitized.horizonVerdicts) {
+    sanitized.horizonVerdicts.forListingTraders = sanitizeNarrativeText(sanitized.horizonVerdicts.forListingTraders, evidenceMap);
+    sanitized.horizonVerdicts.forLongTermInvestors = sanitizeNarrativeText(sanitized.horizonVerdicts.forLongTermInvestors, evidenceMap);
+  }
+
+  sanitized.riskAssessments = (sanitized.riskAssessments || []).map(r => {
+    const rIds = Array.isArray(r.evidenceIds) ? [...r.evidenceIds] : [];
+    const cleanTitle = sanitizeNarrativeText(r.title, evidenceMap, rIds);
+    const cleanDetail = sanitizeNarrativeText(r.detail, evidenceMap, rIds);
+    rIds.forEach(id => allCited.add(id));
+    return { ...r, title: cleanTitle, detail: cleanDetail, evidenceIds: rIds };
+  });
+
+  sanitized.analysisLimitations = (sanitized.analysisLimitations || []).map(l => sanitizeNarrativeText(l, evidenceMap));
   sanitized.citedEvidenceIds = Array.from(allCited).filter(id => Object.prototype.hasOwnProperty.call(evidenceMap, id));
 
   // Consistency Guard: reject contradictory factual claims (zero bids when sub > 0, zero risk when riskScore > 0)
@@ -133,47 +235,28 @@ function verifyEvidenceClaims(parsedReport, verifiedRecord, deterministicResult)
     unsupportedClaims.push('CONTRADICTION:Claimed_Zero_Risk_When_Risks_Exist');
   }
 
-  // Authoritative Deterministic Backend Verdicts (LLM prose explains; backend strictly owns decision labels)
-  const authVerdict = deterministicResult.deterministicVerdict;
-  if (authVerdict) {
-    sanitized.horizonVerdicts.fundamentalVerdict = authVerdict.fundamentalVerdict;
-    sanitized.horizonVerdicts.listingVerdict = authVerdict.listingVerdict;
-    sanitized.horizonVerdicts.recommendedAction = authVerdict.recommendedAction;
-  } else {
-    const hasCriticalRisk = deterministicResult.criticalRiskOverride ||
-      sanitized.riskAssessments.some(r => r.severity === 'Critical');
-    const fScore = deterministicResult.scores.fundamentalScore;
-    const evStatus = verifiedRecord.dataConfidence.evidenceStatus;
-
-    if (evStatus === 'Insufficient Data' || verifiedRecord.reconciliation.hardGateFailed) {
-      sanitized.horizonVerdicts.fundamentalVerdict = 'Insufficient Data';
-      sanitized.horizonVerdicts.recommendedAction = 'Insufficient Verified Data – No Recommendation';
-    } else if (hasCriticalRisk || (fScore !== null && fScore < 40)) {
-      if (sanitized.horizonVerdicts.recommendedAction === 'Strong Apply' || sanitized.horizonVerdicts.recommendedAction === 'Apply (Long-Term + Listing)') {
-        sanitized.horizonVerdicts.recommendedAction = 'Avoid (High Risk)';
-      }
-      if (sanitized.horizonVerdicts.fundamentalVerdict === 'Strongly Attractive' || sanitized.horizonVerdicts.fundamentalVerdict === 'Attractive') {
-        sanitized.horizonVerdicts.fundamentalVerdict = 'High Risk';
-      }
-    } else if (fScore !== null && fScore < 55) {
-      if (sanitized.horizonVerdicts.recommendedAction === 'Strong Apply') {
-        sanitized.horizonVerdicts.recommendedAction = 'Neutral / Selective';
-      }
-    }
+  // Merge deterministic risks alongside distinct LLM risk assessments with topic-level deduplication
+  const mergedRisks = [...(deterministicResult.deterministicRisks || [])];
+  const seenTopics = new Set(mergedRisks.map(getRiskTopicKey).filter(Boolean));
+  if ((deterministicResult.peerStats?.meaningfulPeerCount ?? 0) < 2) {
+    seenTopics.add('peer_comparables');
   }
 
-  // Merge deterministic risks alongside LLM risk assessments so critical/medium deterministic flags never vanish
-  const mergedRisks = [...(deterministicResult.deterministicRisks || [])];
   for (const r of (sanitized.riskAssessments || [])) {
-    if (!mergedRisks.some(m => m.title.toLowerCase() === r.title.toLowerCase())) {
-      mergedRisks.push(r);
+    const topic = getRiskTopicKey(r);
+    const sameTitle = mergedRisks.some(m => m.title.toLowerCase() === String(r.title || '').toLowerCase());
+    if (sameTitle || (topic && seenTopics.has(topic))) {
+      continue;
     }
+    if (topic) seenTopics.add(topic);
+    mergedRisks.push(r);
   }
   sanitized.riskAssessments = mergedRisks;
 
   return {
     valid: unsupportedClaims.length === 0,
     schemaErrors: null,
+    verificationFeedback: unsupportedClaims.join('; ') || null,
     unsupportedClaims,
     sanitizedReport: sanitized,
   };
@@ -347,6 +430,7 @@ function buildFinalResponsePayload({
     pricingAndStructure: {
       lowerPrice: verifiedRecord.pricingAndDates.lowerPrice,
       upperPrice: verifiedRecord.pricingAndDates.upperPrice,
+      faceValue: verifiedRecord.pricingAndDates.faceValue,
       lotSize: verifiedRecord.pricingAndDates.lotSize,
       minRetailAmount: verifiedRecord.pricingAndDates.minRetailAmount,
       issueSizeCr: verifiedRecord.pricingAndDates.issueSizeCr,
@@ -357,6 +441,11 @@ function buildFinalResponsePayload({
       postIssueMarketCapCr: verifiedRecord.pricingAndDates.postIssueMarketCapCr,
       fyPostIpoPe: verifiedRecord.ratiosAndValuation.fyPostIpoPe,
       annualizedInterimPe: verifiedRecord.ratiosAndValuation.annualizedInterimPe,
+      roePct: verifiedRecord.ratiosAndValuation.roePct,
+      ronwPct: verifiedRecord.ratiosAndValuation.ronwPct,
+      ebitdaMarginPct: verifiedRecord.ratiosAndValuation.ebitdaMarginPct,
+      patMarginPct: verifiedRecord.ratiosAndValuation.patMarginPct,
+      pbRatio: verifiedRecord.ratiosAndValuation.pbRatio,
       debtToEquity: verifiedRecord.ratiosAndValuation.debtToEquity,
       interimDebtToEquity: verifiedRecord.ratiosAndValuation.interimDebtToEquity,
       borrowingChangeCr: verifiedRecord.ratiosAndValuation.borrowingChangeCr,
@@ -369,6 +458,13 @@ function buildFinalResponsePayload({
       closeDate: verifiedRecord.pricingAndDates.closeDate,
       listingDate: verifiedRecord.pricingAndDates.listingDate,
       registrar: verifiedRecord.pricingAndDates.registrar,
+      leadManagers: verifiedRecord.pricingAndDates.leadManagers || [],
+    },
+    companyProfile: {
+      aboutSummary: verifiedRecord.structureAndGovernance.aboutSummary,
+      highlights: verifiedRecord.structureAndGovernance.disclosedRisksFromRhp || [],
+      anchorPresence: verifiedRecord.structureAndGovernance.anchorPresence,
+      reservations: verifiedRecord.structureAndGovernance.reservations || [],
     },
     unsupportedClaims,
     analysisLimitations: Array.from(new Set([
@@ -394,8 +490,9 @@ async function invokeLlmNarrative(verifiedRecord, deterministicResult, deps = {}
       jsonSchema: IPO_REPORT_STRICT_SCHEMA,
       schemaName: 'tatvarth_ipo_research_report',
       temperature: 0.15,
-      maxTokens: 3800,
-      timeout: 30000,
+      maxTokens: 8192,
+      reasoningEffort: 'low',
+      timeout: 35000,
       skipBudgeting: true,
     });
 
@@ -434,16 +531,15 @@ async function invokeLlmNarrative(verifiedRecord, deterministicResult, deps = {}
 
     retryFeedback = verification.schemaErrors
       ? `JSON Schema error: ${verification.schemaErrors}`
-      : `Cited unsupported evidenceIds (${verification.unsupportedClaims.join(', ')}) which do not exist in AVAILABLE_EVIDENCE_IDS.`;
+      : (verification.verificationFeedback || `Cited unsupported evidenceIds (${verification.unsupportedClaims.join(', ')}).`);
 
     console.warn(`[IpoAiAnalyzer] Attempt ${attempt} verification failed: ${retryFeedback}`);
 
-    // Fallback on 2nd failed attempt: strip unsupported IDs rather than leaking fabricated citations
-    if (attempt === 2 && verification.sanitizedReport) {
+    if (attempt === 2) {
       return {
         ok: false,
-        error: `Evidence guard rejected hallucinated citations: ${verification.unsupportedClaims.join(', ')}`,
-        unsupportedClaims: verification.unsupportedClaims,
+        error: `Evidence guard rejected response: ${retryFeedback}`,
+        unsupportedClaims: verification.unsupportedClaims || [],
         meta: lastMeta,
       };
     }
