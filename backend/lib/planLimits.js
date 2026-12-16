@@ -11,6 +11,7 @@
  */
 
 const { db, admin } = require('./firebaseAdmin');
+const { getPlatformConfig, mergePlanLimits } = require('./platformConfig');
 
 const PLAN_LIMITS = {
   basic: {
@@ -62,6 +63,18 @@ function getTodayDateIST() {
 }
 
 /**
+ * Resolves effective plan definitions (static defaults merged with Admin runtime overrides).
+ */
+async function getEffectivePlanLimits(options = {}) {
+  try {
+    const cfg = await getPlatformConfig(options);
+    return mergePlanLimits(PLAN_LIMITS, cfg?.planOverrides || {});
+  } catch {
+    return PLAN_LIMITS;
+  }
+}
+
+/**
  * Fetch and resolve user's active plan profile.
  * Automatically handles expiration if planExpiresAt has passed.
  *
@@ -69,11 +82,13 @@ function getTodayDateIST() {
  * @returns {Promise<{ plan: string, planStatus: string, limits: object, expiresAt: Date|null, isExpired: boolean, role: string }>}
  */
 async function getUserPlan(userOrUid) {
+  const effectiveLimits = await getEffectivePlanLimits();
+
   if (!userOrUid) {
     return {
       plan: 'basic',
       planStatus: 'active',
-      limits: PLAN_LIMITS.basic,
+      limits: effectiveLimits.basic,
       expiresAt: null,
       isExpired: false,
       role: 'user',
@@ -89,7 +104,7 @@ async function getUserPlan(userOrUid) {
       return {
         plan: 'basic',
         planStatus: 'active',
-        limits: PLAN_LIMITS.basic,
+        limits: effectiveLimits.basic,
         expiresAt: null,
         isExpired: false,
         role: 'user',
@@ -101,7 +116,7 @@ async function getUserPlan(userOrUid) {
         return {
           plan: 'basic',
           planStatus: 'active',
-          limits: PLAN_LIMITS.basic,
+          limits: effectiveLimits.basic,
           expiresAt: null,
           isExpired: false,
           role: 'user',
@@ -113,7 +128,7 @@ async function getUserPlan(userOrUid) {
       return {
         plan: 'basic',
         planStatus: 'active',
-        limits: PLAN_LIMITS.basic,
+        limits: effectiveLimits.basic,
         expiresAt: null,
         isExpired: false,
         role: 'user',
@@ -127,7 +142,7 @@ async function getUserPlan(userOrUid) {
       return {
         plan: 'premium',
         planStatus: 'active',
-        limits: PLAN_LIMITS.premium,
+        limits: effectiveLimits.premium,
         expiresAt: null,
         isExpired: false,
         role: 'admin',
@@ -135,7 +150,7 @@ async function getUserPlan(userOrUid) {
     }
 
     let plan = (data.plan || 'basic').toLowerCase();
-    if (!PLAN_LIMITS[plan]) plan = 'basic';
+    if (!effectiveLimits[plan]) plan = 'basic';
 
     let expiresAt = null;
     let isExpired = false;
@@ -154,7 +169,7 @@ async function getUserPlan(userOrUid) {
       return {
         plan: 'basic',
         planStatus: isExpired ? 'expired' : (data.planStatus || 'active'),
-        limits: PLAN_LIMITS.basic,
+        limits: effectiveLimits.basic,
         expiresAt,
         isExpired: isExpired || data.planStatus === 'expired',
         role,
@@ -164,7 +179,7 @@ async function getUserPlan(userOrUid) {
     return {
       plan,
       planStatus: data.planStatus || 'active',
-      limits: PLAN_LIMITS[plan],
+      limits: effectiveLimits[plan],
       expiresAt,
       isExpired: false,
       role,
@@ -371,14 +386,33 @@ async function refundAiQuota(uid) {
   }
 }
 
+/**
+ * Admin Action: Reset a user's daily AI analysis quota counter back to 0 for today IST.
+ */
+async function resetDailyAiQuota(uid, adminActor = 'admin') {
+  if (!uid) throw new Error('User UID is required');
+  const todayStr = getTodayDateIST();
+  await db.collection('users').doc(uid).set({
+    dailyAiUsage: {
+      date: todayStr,
+      count: 0,
+      resetBy: adminActor,
+      resetAt: admin.firestore.FieldValue.serverTimestamp(),
+    },
+  }, { merge: true });
+  return { date: todayStr, count: 0 };
+}
+
 module.exports = {
   PLAN_LIMITS,
+  getEffectivePlanLimits,
   getTodayDateIST,
   getUserPlan,
   canAddToWatchlist,
   checkAndConsumeAiQuota,
   reserveAiQuota,
   refundAiQuota,
+  resetDailyAiQuota,
   canAddFamilyPan,
   canCreateBasket,
   canExportData,

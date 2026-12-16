@@ -459,11 +459,38 @@ router.delete('/:slug', verifyToken, async (req, res) => {
     }
 
     const data = basketDoc.data();
-    if (data.creatorUid !== req.uid && req.user?.role !== 'admin') {
-      return res.status(403).json({ success: false, error: 'Not authorized to delete this basket' });
+    let deletedByAdmin = false;
+    if (data.creatorUid !== req.uid) {
+      const { loadAdminProfile } = require('../middleware/requireAdmin');
+      const adminProfile = await loadAdminProfile(req.uid);
+      const isAuthorizedAdmin = Boolean(
+        adminProfile &&
+        !adminProfile.disabled &&
+        adminProfile.role === 'admin' &&
+        adminProfile.entitlements?.write !== false
+      );
+      if (!isAuthorizedAdmin) {
+        return res.status(403).json({ success: false, error: 'Not authorized to delete this basket' });
+      }
+      deletedByAdmin = true;
     }
 
     await basketDoc.ref.delete();
+
+    if (deletedByAdmin) {
+      try {
+        const { db, admin } = require('../lib/firebaseAdmin');
+        await db.collection('admin_audit_logs').add({
+          actorUid: req.uid,
+          actorEmail: req.user?.email || 'admin',
+          action: 'BASKET_MODERATED_DELETE',
+          targetUid: data.creatorUid || 'unknown',
+          payload: { slug: rawSlug, title: data.title || '' },
+          timestamp: admin.firestore.FieldValue.serverTimestamp(),
+        });
+      } catch {}
+    }
+
     res.json({ success: true, message: 'Basket deleted successfully' });
   } catch (err) {
     console.error('[Baskets] Delete error:', err.message);

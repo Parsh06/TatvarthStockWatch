@@ -1,8 +1,9 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useCallback } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import {
   X, Star, Bell, Smartphone, Tag, Loader2, Trash2, RefreshCw,
-  CheckCircle2, UserCheck, ShieldAlert, Crown
+  CheckCircle2, UserCheck, ShieldAlert, Crown, Sparkles, Send,
+  SlidersHorizontal, Users, AlertTriangle
 } from 'lucide-react'
 import { apiClient } from '../../services/apiClient'
 import { useAdminAuth } from '../../hooks/useAdminAuth'
@@ -142,12 +143,330 @@ function AlertsSubPanel({ uid }) {
   )
 }
 
+/** Family PANs sub-panel */
+function FamilyPansSubPanel({ uid, canWrite, onCountChange }) {
+  const [applicants, setApplicants] = useState([])
+  const [loading, setLoading] = useState(true)
+
+  useEffect(() => {
+    let mounted = true
+    apiClient(`/api/admin/users/${uid}/applicants`)
+      .then(d => {
+        if (mounted) {
+          const list = d.applicants || []
+          setApplicants(list)
+          onCountChange?.(list.length)
+        }
+      })
+      .catch(() => {})
+      .finally(() => { if (mounted) setLoading(false) })
+    return () => { mounted = false }
+  }, [uid, onCountChange])
+
+  if (loading) return <div className="flex justify-center py-6"><Loader2 className="w-5 h-5 animate-spin text-primary" /></div>
+  if (!applicants.length) return <p className="text-sm text-textMuted text-center py-6">No saved Family PAN applicants</p>
+
+  return (
+    <div className="space-y-2 max-h-64 overflow-y-auto scrollbar-hide">
+      {applicants.map(app => (
+        <div key={app.id} className="flex items-center gap-3 px-3 py-2.5 rounded-xl bg-surface border border-border group">
+          <Users className="w-3.5 h-3.5 text-primary flex-shrink-0" />
+          <div className="flex-1 min-w-0">
+            <p className="text-sm font-semibold text-textPrimary truncate">{app.name || 'Unnamed'}</p>
+            <p className="text-xs font-mono text-textMuted">{app.maskedPan}</p>
+          </div>
+          {canWrite && (
+            <button
+              onClick={() => {
+                if (window.confirm(`Remove Family PAN "${app.name}" (${app.maskedPan})?`)) {
+                  apiClient(`/api/admin/users/${uid}/applicants/${app.id}`, { method: 'DELETE' })
+                    .then(() => {
+                      setApplicants(prev => {
+                        const next = prev.filter(x => x.id !== app.id)
+                        onCountChange?.(next.length)
+                        return next
+                      })
+                      toast.success('Family PAN removed')
+                    })
+                    .catch(e => toast.error(e.message || 'Failed to remove PAN'))
+                }
+              }}
+              className="opacity-0 group-hover:opacity-100 p-1.5 rounded-lg text-textMuted hover:text-danger hover:bg-danger/10 transition-all"
+              title="Remove Family PAN"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
+      ))}
+    </div>
+  )
+}
+
+/** Super-Controls sub-panel: AI Quota, Notification Prefs, Direct Message, Permanent Delete */
+function ControlsSubPanel({ userDetail, canWrite, onRefreshDetail, onDeleted }) {
+  const uid = userDetail.uid
+  const [resettingAi, setResettingAi] = useState(false)
+  const [savingPrefs, setSavingPrefs] = useState(false)
+  const [sendingMsg, setSendingMsg] = useState(false)
+  const [deletingUser, setDeletingUser] = useState(false)
+  const [confirmDeleteEmail, setConfirmDeleteEmail] = useState('')
+
+  const [prefsForm, setPrefsForm] = useState({
+    notifyWatchlist: userDetail.prefs?.notifyWatchlist !== false,
+    notifyAllAnnouncements: userDetail.prefs?.notifyAllAnnouncements === true,
+    notifyIpoAllotment: userDetail.prefs?.notifyIpoAllotment !== false,
+    notifyIpoClosing: userDetail.prefs?.notifyIpoClosing !== false,
+    telegramEnabled: userDetail.prefs?.telegramEnabled !== false,
+    telegramChatId: userDetail.prefs?.telegramChatId || '',
+  })
+
+  useEffect(() => {
+    setPrefsForm({
+      notifyWatchlist: userDetail.prefs?.notifyWatchlist !== false,
+      notifyAllAnnouncements: userDetail.prefs?.notifyAllAnnouncements === true,
+      notifyIpoAllotment: userDetail.prefs?.notifyIpoAllotment !== false,
+      notifyIpoClosing: userDetail.prefs?.notifyIpoClosing !== false,
+      telegramEnabled: userDetail.prefs?.telegramEnabled !== false,
+      telegramChatId: userDetail.prefs?.telegramChatId || '',
+    })
+  }, [userDetail.uid, userDetail.prefs])
+
+  const [msgTitle, setMsgTitle] = useState('StockWatch Support Notice')
+  const [msgBody, setMsgBody] = useState('')
+  const [usePush, setUsePush] = useState(true)
+  const [useTelegram, setUseTelegram] = useState(true)
+
+  const handleResetAi = async () => {
+    setResettingAi(true)
+    try {
+      await apiClient(`/api/admin/users/${uid}/reset-ai-quota`, { method: 'POST' })
+      toast.success('Today AI quota reset to 0')
+      onRefreshDetail?.()
+    } catch (e) {
+      toast.error(e.message || 'Failed to reset AI quota')
+    } finally {
+      setResettingAi(false)
+    }
+  }
+
+  const handleSavePrefs = async (e) => {
+    e.preventDefault()
+    setSavingPrefs(true)
+    try {
+      await apiClient(`/api/admin/users/${uid}/prefs`, {
+        method: 'PATCH',
+        body: JSON.stringify(prefsForm),
+      })
+      toast.success('User notification preferences updated')
+      onRefreshDetail?.()
+    } catch (err) {
+      toast.error(err.message || 'Failed to save preferences')
+    } finally {
+      setSavingPrefs(false)
+    }
+  }
+
+  const handleSendDirect = async (e) => {
+    e.preventDefault()
+    if (!msgBody.trim()) return toast.error('Enter a message body')
+    const channels = []
+    if (usePush) channels.push('push')
+    if (useTelegram) channels.push('telegram')
+    if (!channels.length) return toast.error('Select at least one channel')
+
+    setSendingMsg(true)
+    try {
+      const res = await apiClient(`/api/admin/users/${uid}/notify`, {
+        method: 'POST',
+        body: JSON.stringify({ title: msgTitle, body: msgBody, channels }),
+      })
+      const pushSent = res?.result?.push?.sent ?? 0
+      const tgSent = res?.result?.telegram?.sent
+      toast.success(`Dispatched (Push: ${pushSent}, Telegram: ${tgSent ? 'Sent' : 'Skipped'})`)
+      setMsgBody('')
+    } catch (err) {
+      toast.error(err.message || 'Failed to send notification')
+    } finally {
+      setSendingMsg(false)
+    }
+  }
+
+  const handlePermanentDelete = async () => {
+    if (confirmDeleteEmail.trim().toLowerCase() !== String(userDetail.email || '').toLowerCase()) {
+      return toast.error('Type user email exactly to confirm permanent deletion')
+    }
+    setDeletingUser(true)
+    try {
+      await apiClient(`/api/admin/users/${uid}`, { method: 'DELETE' })
+      toast.success('User permanently deleted across Auth, Firestore & MongoDB')
+      onDeleted?.()
+    } catch (err) {
+      toast.error(err.message || 'Permanent deletion failed')
+    } finally {
+      setDeletingUser(false)
+    }
+  }
+
+  const aiCount = userDetail.dailyAiUsage?.count ?? 0
+  const aiDate = userDetail.dailyAiUsage?.date || 'Today'
+
+  return (
+    <div className="space-y-4">
+      {/* AI Quota Counter */}
+      <div className="p-3.5 rounded-2xl bg-surface border border-border flex items-center justify-between gap-3">
+        <div>
+          <p className="text-xs font-bold text-textPrimary flex items-center gap-1.5">
+            <Sparkles className="w-3.5 h-3.5 text-primary" />
+            Daily AI Usage ({aiDate})
+          </p>
+          <p className="text-[11px] text-textMuted mt-0.5">
+            Used <span className="font-mono font-semibold text-textPrimary">{aiCount}</span> analyses today
+          </p>
+        </div>
+        {canWrite && (
+          <button
+            onClick={handleResetAi}
+            disabled={resettingAi}
+            className="px-3 py-1.5 rounded-xl bg-primary/10 hover:bg-primary/20 text-primary border border-primary/30 text-xs font-semibold transition flex items-center gap-1 disabled:opacity-50"
+          >
+            {resettingAi ? <Loader2 className="w-3 h-3 animate-spin" /> : <RefreshCw className="w-3 h-3" />}
+            <span>Reset Quota</span>
+          </button>
+        )}
+      </div>
+
+      {/* Notification Preferences Editor */}
+      <form onSubmit={handleSavePrefs} className="p-3.5 rounded-2xl bg-surface border border-border space-y-3">
+        <p className="text-xs font-bold text-textPrimary flex items-center gap-1.5">
+          <SlidersHorizontal className="w-3.5 h-3.5 text-accent-teal" />
+          Edit Notification Preferences
+        </p>
+
+        <div className="grid grid-cols-2 gap-2 text-xs">
+          {[
+            ['notifyWatchlist', 'Watchlist Alerts'],
+            ['notifyAllAnnouncements', 'All Market Filings'],
+            ['notifyIpoAllotment', 'IPO Allotment'],
+            ['notifyIpoClosing', 'IPO Closing'],
+            ['telegramEnabled', 'Telegram Bot'],
+          ].map(([k, label]) => (
+            <label key={k} className="flex items-center gap-2 cursor-pointer text-textSecondary">
+              <input
+                type="checkbox"
+                checked={prefsForm[k]}
+                onChange={e => setPrefsForm(prev => ({ ...prev, [k]: e.target.checked }))}
+                disabled={!canWrite}
+                className="rounded border-border text-primary"
+              />
+              <span className="text-[11px]">{label}</span>
+            </label>
+          ))}
+        </div>
+
+        <div>
+          <label className="text-[10px] font-semibold text-textMuted uppercase block mb-1">Telegram Chat ID</label>
+          <input
+            type="text"
+            placeholder="e.g. 123456789"
+            value={prefsForm.telegramChatId}
+            onChange={e => setPrefsForm(prev => ({ ...prev, telegramChatId: e.target.value }))}
+            disabled={!canWrite}
+            className="w-full px-2.5 py-1.5 text-xs font-mono bg-background border border-border rounded-lg text-textPrimary focus:outline-none focus:border-primary/50"
+          />
+        </div>
+
+        {canWrite && (
+          <button
+            type="submit"
+            disabled={savingPrefs}
+            className="w-full py-1.5 rounded-xl bg-surfaceHover hover:bg-primary hover:text-white border border-border text-xs font-semibold text-textPrimary transition disabled:opacity-50"
+          >
+            {savingPrefs ? 'Saving...' : 'Save User Preferences'}
+          </button>
+        )}
+      </form>
+
+      {/* Direct Support Notification */}
+      {canWrite && (
+        <form onSubmit={handleSendDirect} className="p-3.5 rounded-2xl bg-surface border border-border space-y-2.5">
+          <p className="text-xs font-bold text-textPrimary flex items-center gap-1.5">
+            <Send className="w-3.5 h-3.5 text-sky-400" />
+            Direct Support Notification
+          </p>
+          <input
+            type="text"
+            placeholder="Notification Title"
+            value={msgTitle}
+            onChange={e => setMsgTitle(e.target.value)}
+            className="w-full px-2.5 py-1.5 text-xs bg-background border border-border rounded-lg text-textPrimary focus:outline-none focus:border-primary/50"
+          />
+          <textarea
+            rows={2}
+            placeholder="Direct message for this user (e.g. Plan activated, please reconnect Web Push)..."
+            value={msgBody}
+            onChange={e => setMsgBody(e.target.value)}
+            className="w-full px-2.5 py-1.5 text-xs bg-background border border-border rounded-lg text-textPrimary focus:outline-none focus:border-primary/50 resize-none"
+          />
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-3 text-[11px] text-textMuted">
+              <label className="flex items-center gap-1 cursor-pointer">
+                <input type="checkbox" checked={usePush} onChange={e => setUsePush(e.target.checked)} />
+                Web Push
+              </label>
+              <label className="flex items-center gap-1 cursor-pointer">
+                <input type="checkbox" checked={useTelegram} onChange={e => setUseTelegram(e.target.checked)} />
+                Telegram
+              </label>
+            </div>
+            <button
+              type="submit"
+              disabled={sendingMsg || !msgBody.trim()}
+              className="px-3 py-1.5 rounded-xl bg-primary hover:bg-blue-600 text-white text-xs font-semibold transition disabled:opacity-50"
+            >
+              {sendingMsg ? 'Sending...' : 'Send Notice'}
+            </button>
+          </div>
+        </form>
+      )}
+
+      {/* Permanent User Deletion Danger Zone */}
+      {canWrite && userDetail.role !== 'admin' && (
+        <div className="p-3.5 rounded-2xl bg-danger/5 border border-danger/25 space-y-2.5">
+          <p className="text-xs font-bold text-danger flex items-center gap-1.5">
+            <AlertTriangle className="w-3.5 h-3.5" />
+            Permanent Account Deletion
+          </p>
+          <p className="text-[11px] text-textMuted leading-relaxed">
+            Permanently erases Firebase Auth, Firestore profile/PANs/alerts, approved email record, and MongoDB watchlists.
+          </p>
+          <input
+            type="text"
+            placeholder={`Type ${userDetail.email} to confirm`}
+            value={confirmDeleteEmail}
+            onChange={e => setConfirmDeleteEmail(e.target.value)}
+            className="w-full px-2.5 py-1.5 text-xs bg-background border border-danger/30 rounded-lg text-textPrimary focus:outline-none focus:border-danger"
+          />
+          <button
+            type="button"
+            onClick={handlePermanentDelete}
+            disabled={deletingUser || confirmDeleteEmail.trim().toLowerCase() !== String(userDetail.email || '').toLowerCase()}
+            className="w-full py-1.5 rounded-xl bg-danger hover:bg-red-600 text-white text-xs font-bold transition disabled:opacity-40"
+          >
+            {deletingUser ? 'Deleting Account...' : 'Permanently Delete User'}
+          </button>
+        </div>
+      )}
+    </div>
+  )
+}
+
 /**
  * UserDrawer
  *
  * Slide-in right panel with complete user profile drill-down:
  * - Profile header with status badge
- * - Watchlist, Devices, and Alerts tabs
+ * - Watchlist, Devices, Alerts, Family PANs & Super-Controls tabs
  *
  * Props:
  *   user     — enriched user object
@@ -159,17 +478,40 @@ export default function UserDrawer({ user, onClose, onUpdate }) {
   const [activeTab, setActiveTab] = useState('watchlist')
   const [showRejectModal, setShowRejectModal] = useState(false)
   const [showPlanModal, setShowPlanModal] = useState(false)
+  const [fullUser, setFullUser] = useState(user)
+  const [panCount, setPanCount] = useState(user?.familyPanCount)
+
+  const refreshDetail = useCallback(() => {
+    if (!user?.uid) return
+    apiClient(`/api/admin/users/${user.uid}`)
+      .then(d => {
+        if (d?.user) {
+          setFullUser(d.user)
+          if (d.user.familyPanCount !== undefined) setPanCount(d.user.familyPanCount)
+        }
+      })
+      .catch(() => {})
+  }, [user?.uid])
+
+  useEffect(() => {
+    setFullUser(user)
+    setPanCount(user?.familyPanCount)
+    if (user?.uid) refreshDetail()
+  }, [user, refreshDetail])
 
   if (!user) return null
+  const displayUser = fullUser || user
 
   const tabs = [
-    { id: 'watchlist', label: 'Watchlist', icon: Star, count: user.watchlistCount },
+    { id: 'watchlist', label: 'Watchlist', icon: Star, count: displayUser.watchlistCount },
     { id: 'devices', label: 'Devices', icon: Smartphone },
-    { id: 'alerts', label: 'Recent Alerts', icon: Bell },
+    { id: 'pans', label: 'PANs', icon: Users, count: panCount },
+    { id: 'alerts', label: 'Alerts', icon: Bell },
+    { id: 'controls', label: 'Controls', icon: SlidersHorizontal },
   ]
 
-  const scopeLabel = user.prefs?.notificationScope || 'WATCHLIST_ONLY'
-  const blockedCount = (user.prefs?.blockedCategories || []).length
+  const scopeLabel = displayUser.prefs?.notificationScope || 'WATCHLIST_ONLY'
+  const blockedCount = (displayUser.prefs?.blockedCategories || []).length
 
   return (
     <AnimatePresence>
@@ -408,14 +750,29 @@ export default function UserDrawer({ user, onClose, onUpdate }) {
           {/* Tab content */}
           <div className="flex-1 p-4 overflow-y-auto scrollbar-hide">
             {activeTab === 'watchlist' && (
-              <WatchlistSubPanel uid={user.uid} canWrite={canWrite} onDelete={() => onUpdate?.({ ...user, watchlistCount: Math.max(0, (user.watchlistCount || 0) - 1) })} />
+              <WatchlistSubPanel uid={displayUser.uid} canWrite={canWrite} onDelete={() => onUpdate?.({ ...displayUser, watchlistCount: Math.max(0, (displayUser.watchlistCount || 0) - 1) })} />
             )}
-            {activeTab === 'devices' && <DevicesSubPanel uid={user.uid} canWrite={canWrite} />}
-            {activeTab === 'alerts' && <AlertsSubPanel uid={user.uid} />}
+            {activeTab === 'devices' && <DevicesSubPanel uid={displayUser.uid} canWrite={canWrite} />}
+            {activeTab === 'pans' && <FamilyPansSubPanel uid={displayUser.uid} canWrite={canWrite} onCountChange={setPanCount} />}
+            {activeTab === 'alerts' && <AlertsSubPanel uid={displayUser.uid} />}
+            {activeTab === 'controls' && (
+              <ControlsSubPanel
+                userDetail={displayUser}
+                canWrite={canWrite}
+                onRefreshDetail={() => {
+                  refreshDetail()
+                  onUpdate?.()
+                }}
+                onDeleted={() => {
+                  onUpdate?.()
+                  onClose?.()
+                }}
+              />
+            )}
           </div>
 
           {/* Footer: Prefs quick view */}
-          {user.prefs && (
+          {displayUser.prefs && (
             <div className="p-4 border-t border-border/50 flex-shrink-0">
               <p className="text-xs font-semibold text-textMuted uppercase tracking-wider mb-2">Notification Preferences</p>
               <div className="flex flex-wrap gap-2">
@@ -430,12 +787,12 @@ export default function UserDrawer({ user, onClose, onUpdate }) {
                     key={key}
                     className={clsx(
                       'text-[10px] px-2 py-1 rounded-full border font-semibold',
-                      user.prefs[key] !== false
+                      displayUser.prefs[key] !== false
                         ? 'bg-success/10 text-success border-success/20'
                         : 'bg-surface text-textMuted border-border'
                     )}
                   >
-                    {user.prefs[key] !== false ? '✓' : '✗'} {label}
+                    {displayUser.prefs[key] !== false ? '✓' : '✗'} {label}
                   </span>
                 ))}
               </div>

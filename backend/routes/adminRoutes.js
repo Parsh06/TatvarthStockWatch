@@ -252,12 +252,17 @@ module.exports = function adminRoutes(verifyToken, requireAdmin) {
       const authUser = await admin.auth().getUser(uid);
       const userDetail = await enrichUser(authUser);
 
-      // Also include prefs from Firestore
-      const snap = await db.collection('users').doc(uid).get();
+      // Also include prefs, AI quota usage, and family PAN count from Firestore
+      const [snap, famSnap] = await Promise.all([
+        db.collection('users').doc(uid).get(),
+        db.collection('users').doc(uid).collection('familyPans').get().catch(() => ({ size: 0, docs: [] })),
+      ]);
       const profileData = snap.exists ? snap.data() : {};
       userDetail.prefs = profileData.prefs || {};
       userDetail.blockedCategories = profileData.prefs?.blockedCategories || [];
       userDetail.notificationScope = profileData.prefs?.notificationScope || 'WATCHLIST_ONLY';
+      userDetail.dailyAiUsage = profileData.dailyAiUsage || null;
+      userDetail.familyPanCount = famSnap.size || 0;
 
       res.json({ success: true, user: userDetail });
     } catch (err) {
@@ -843,6 +848,410 @@ module.exports = function adminRoutes(verifyToken, requireAdmin) {
     }
   });
 
+  // ── DELETE /api/admin/users/:uid ──────────────────────────────────────────
+  // Permanent full-cascade user deletion across Auth, Firestore, MongoDB & Redis
+  router.delete('/users/:uid', verifyToken, requireAdmin('write'), async (req, res) => {
+    try {
+      const { uid } = req.params;
+      const actorUid = req.uid;
+
+      if (!uid || uid === actorUid) {
+        return res.status(400).json({ success: false, error: 'You cannot permanently delete your own account' });
+      }
+
+      let userEmail = '';
+      try {
+        const authUser = await admin.auth().getUser(uid);
+        userEmail = (authUser.email || '').toLowerCase().trim();
+      } catch (authLookupErr) {
+        if (authLookupErr.code !== 'auth/user-not-found') throw authLookupErr;
+      }
+
+      const userRef = db.collection('users').doc(uid);
+      if (!userEmail) {
+        const profSnap = await userRef.get().catch(() => null);
+        if (profSnap?.exists) {
+          userEmail = (profSnap.data()?.email || '').toLowerCase().trim();
+        }
+      }
+
+      // Helper to batch-delete a Firestore subcollection safely
+      const deleteSubcollection = async (colRef) => {
+        const snap = await colRef.get().catch(() => null);
+        if (!snap || snap.empty) return 0;
+        let deleted = 0;
+        const docs = snap.docs;
+        for (let i = 0; i < docs.length; i += 400) {
+          const batch = db.batch();
+          docs.slice(i, i + 400).forEach(d => batch.delete(d.ref));
+          await batch.commit();
+          deleted += docs.slice(i, i + 400).length;
+        }
+        return deleted;
+      };
+
+      const [pushDel, panDel, userAlertsSubDel, legacyAlertsDel] = await Promise.all([
+        deleteSubcollection(userRef.collection('pushDevices')),
+        deleteSubcollection(userRef.collection('familyPans')),
+        deleteSubcollection(userRef.collection('alerts')),
+        deleteSubcollection(db.collection('alerts').doc(uid).collection('userAlerts')),
+      ]);
+
+      await Promise.all([
+        userRef.delete().catch(() => {}),
+        db.collection('alerts').doc(uid).delete().catch(() => {}),
+        userEmail ? db.collection('approved_emails').doc(userEmail).delete().catch(() => {}) : Promise.resolve(),
+      ]);
+
+      // Remove public baskets created by this user
+      let basketsDeleted = 0;
+      try {
+        const basketSnap = await db.collection('public_baskets').where('creatorUid', '==', uid).get();
+        if (!basketSnap.empty) {
+          const batch = db.batch();
+          basketSnap.docs.forEach(d => batch.delete(d.ref));
+          await batch.commit();
+          basketsDeleted = basketSnap.size;
+        }
+      } catch (basketErr) {
+        console.warn(`[Admin] Basket cleanup warning for deleted user ${uid}:`, basketErr.message);
+      }
+
+      // Remove MongoDB watchlists
+      let watchlistsDeleted = 0;
+      try {
+        const mongoDb = await getDb();
+        const wlRes = await mongoDb.collection('watchlists').deleteMany({ userId: uid });
+        watchlistsDeleted = wlRes.deletedCount || 0;
+      } catch (wlErr) {
+        console.warn(`[Admin] Watchlist cleanup warning for deleted user ${uid}:`, wlErr.message);
+      }
+
+      // Clean Redis notification membership
+      try {
+        const redisNotifStore = require('../lib/redis/redisNotificationStore');
+        await Promise.all([
+          redisNotifStore?.removeScopeAllUser?.(uid).catch(() => {}),
+          redisNotifStore?.removeIpoClosingUser?.(uid).catch(() => {}),
+        ]);
+      } catch {}
+
+      await invalidateEntitlementCache(uid);
+
+      // Finally remove Firebase Auth account
+      let authDeleted = false;
+      try {
+        await admin.auth().deleteUser(uid);
+        authDeleted = true;
+      } catch (delErr) {
+        if (delErr.code !== 'auth/user-not-found') throw delErr;
+      }
+
+      await writeAuditLog({
+        actorUid,
+        actorEmail: req.user?.email,
+        action: 'PERMANENT_DELETE_USER',
+        targetUid: uid,
+        payload: {
+          email: userEmail || null,
+          authDeleted,
+          watchlistsDeleted,
+          basketsDeleted,
+          subcollectionsDeleted: { pushDel, panDel, userAlertsSubDel, legacyAlertsDel },
+        },
+      });
+
+      res.json({
+        success: true,
+        message: 'User account and all associated data permanently deleted',
+        summary: {
+          uid,
+          email: userEmail || null,
+          authDeleted,
+          watchlistsDeleted,
+          basketsDeleted,
+          subcollectionsDeleted: { pushDel, panDel, userAlertsSubDel, legacyAlertsDel },
+        },
+      });
+    } catch (err) {
+      console.error('[Admin] DELETE /users/:uid error:', err.message);
+      res.status(500).json({ success: false, error: err.message || 'Failed to delete user permanently' });
+    }
+  });
+
+  // ── POST /api/admin/users/:uid/reset-ai-quota ─────────────────────────────
+  router.post('/users/:uid/reset-ai-quota', verifyToken, requireAdmin('write'), async (req, res) => {
+    try {
+      const { uid } = req.params;
+      const { resetDailyAiQuota } = require('../lib/planLimits');
+      const result = await resetDailyAiQuota(uid, req.user?.email || req.uid);
+
+      await writeAuditLog({
+        actorUid: req.uid,
+        actorEmail: req.user?.email,
+        action: 'RESET_USER_AI_QUOTA',
+        targetUid: uid,
+        payload: result,
+      });
+
+      res.json({
+        success: true,
+        message: 'Daily AI quota reset to 0 for today IST',
+        dailyAiUsage: result,
+      });
+    } catch (err) {
+      console.error('[Admin] /reset-ai-quota error:', err.message);
+      res.status(500).json({ success: false, error: err.message || 'Failed to reset AI quota' });
+    }
+  });
+
+  // ── PATCH /api/admin/users/:uid/prefs ─────────────────────────────────────
+  router.patch('/users/:uid/prefs', verifyToken, requireAdmin('write'), async (req, res) => {
+    try {
+      const { uid } = req.params;
+      const { getPrefs, savePrefs } = require('../lib/prefsStore');
+      const existing = await getPrefs(uid);
+
+      const allowedPatch = {};
+      const body = req.body || {};
+      for (const boolField of [
+        'notifyWatchlist',
+        'notifyAllAnnouncements',
+        'notifyIpoAllotment',
+        'notifyIpoClosing',
+        'telegramEnabled',
+        'inAppEnabled',
+      ]) {
+        if (typeof body[boolField] === 'boolean') {
+          allowedPatch[boolField] = body[boolField];
+        }
+      }
+      if (body.telegramChatId !== undefined) {
+        allowedPatch.telegramChatId = String(body.telegramChatId || '').trim().slice(0, 64);
+      }
+      if (Array.isArray(body.blockedCategories)) {
+        allowedPatch.blockedCategories = body.blockedCategories.map(c => String(c)).slice(0, 40);
+      }
+
+      const saved = await savePrefs(uid, { ...existing, ...allowedPatch });
+
+      await writeAuditLog({
+        actorUid: req.uid,
+        actorEmail: req.user?.email,
+        action: 'UPDATE_USER_PREFS',
+        targetUid: uid,
+        payload: allowedPatch,
+      });
+
+      res.json({ success: true, message: 'User notification preferences updated', prefs: saved });
+    } catch (err) {
+      console.error('[Admin] PATCH /users/:uid/prefs error:', err.message);
+      res.status(500).json({ success: false, error: err.message || 'Failed to update preferences' });
+    }
+  });
+
+  // ── GET /api/admin/users/:uid/applicants ──────────────────────────────────
+  router.get('/users/:uid/applicants', verifyToken, requireAdmin('read'), async (req, res) => {
+    try {
+      const { uid } = req.params;
+      const { maskPan } = require('../lib/ipoUtils');
+      const snap = await db.collection('users').doc(uid)
+        .collection('familyPans')
+        .orderBy('createdAt', 'asc')
+        .get();
+
+      const applicants = snap.docs.map(d => {
+        const data = d.data() || {};
+        return {
+          id: d.id,
+          name: data.name || 'Unnamed Applicant',
+          maskedPan: data.panLast4 ? maskPan('XXXXXX' + data.panLast4) : '**********',
+          panLast4: data.panLast4 || '',
+          createdAt: data.createdAt?.toDate ? data.createdAt.toDate().toISOString() : (data.createdAt || null),
+        };
+      });
+
+      res.json({ success: true, applicants, count: applicants.length });
+    } catch (err) {
+      console.error('[Admin] GET /users/:uid/applicants error:', err.message);
+      res.status(500).json({ success: false, error: err.message || 'Failed to fetch family PANs' });
+    }
+  });
+
+  // ── DELETE /api/admin/users/:uid/applicants/:applicantId ──────────────────
+  router.delete('/users/:uid/applicants/:applicantId', verifyToken, requireAdmin('write'), async (req, res) => {
+    try {
+      const { uid, applicantId } = req.params;
+      const docRef = db.collection('users').doc(uid).collection('familyPans').doc(applicantId);
+      const snap = await docRef.get();
+      if (!snap.exists) {
+        return res.status(404).json({ success: false, error: 'Family PAN applicant not found' });
+      }
+      const data = snap.data() || {};
+      await docRef.delete();
+
+      await writeAuditLog({
+        actorUid: req.uid,
+        actorEmail: req.user?.email,
+        action: 'DELETE_USER_FAMILY_PAN',
+        targetUid: uid,
+        payload: { applicantId, name: data.name || '', panLast4: data.panLast4 || '' },
+      });
+
+      res.json({ success: true, message: 'Family PAN slot removed' });
+    } catch (err) {
+      console.error('[Admin] DELETE /users/:uid/applicants/:applicantId error:', err.message);
+      res.status(500).json({ success: false, error: err.message || 'Failed to remove family PAN' });
+    }
+  });
+
+  // ── POST /api/admin/users/:uid/notify ─────────────────────────────────────
+  // Send direct support message to a single user via Web Push and/or Telegram
+  router.post('/users/:uid/notify', verifyToken, requireAdmin('write'), async (req, res) => {
+    try {
+      const { uid } = req.params;
+      const {
+        title = 'StockWatch Support Notice',
+        body = '',
+        url = '/',
+        channels = ['push', 'telegram'],
+      } = req.body || {};
+
+      const cleanTitle = String(title || '').trim().slice(0, 120);
+      const cleanBody = String(body || '').trim().slice(0, 1000);
+      const cleanUrl = String(url || '/').startsWith('/') ? String(url) : '/';
+
+      if (!cleanBody) {
+        return res.status(400).json({ success: false, error: 'Message body is required' });
+      }
+
+      const channelSet = new Set(Array.isArray(channels) ? channels.map(c => String(c).toLowerCase()) : ['push']);
+      const result = { push: { skipped: true }, telegram: { skipped: true } };
+
+      if (channelSet.has('push')) {
+        try {
+          const pushRes = await sendWebPushToUser(uid, {
+            title: cleanTitle || 'StockWatch Notice',
+            body: cleanBody,
+            icon: '/icon-192.png',
+            url: cleanUrl,
+            tag: `admin-direct-${Date.now()}`,
+          });
+          result.push = { skipped: false, ...pushRes };
+        } catch (pushErr) {
+          result.push = { skipped: false, sent: 0, error: pushErr.message };
+        }
+      }
+
+      if (channelSet.has('telegram')) {
+        try {
+          const { getPrefs } = require('../lib/prefsStore');
+          const { sendMessage, isConfigured } = require('../lib/telegramNotifier');
+          const prefs = await getPrefs(uid).catch(() => ({}));
+          const userChatId = prefs?.telegramChatId;
+          if (!userChatId) {
+            result.telegram = { skipped: true, reason: 'User has no Telegram Chat ID configured' };
+          } else if (!isConfigured(userChatId)) {
+            result.telegram = { skipped: true, reason: 'Telegram bot token not configured' };
+          } else {
+            const escHtml = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+            const tgHtml = `📩 <b>${escHtml(cleanTitle)}</b>\n\n${escHtml(cleanBody)}\n\n<i>— StockWatch Admin</i>`;
+            await sendMessage(tgHtml, userChatId);
+            result.telegram = { skipped: false, sent: true, chatId: userChatId };
+          }
+        } catch (tgErr) {
+          result.telegram = { skipped: false, sent: false, error: tgErr.message };
+        }
+      }
+
+      await writeAuditLog({
+        actorUid: req.uid,
+        actorEmail: req.user?.email,
+        action: 'ADMIN_DIRECT_NOTIFY',
+        targetUid: uid,
+        payload: { title: cleanTitle, channels: Array.from(channelSet), result },
+      });
+
+      res.json({
+        success: true,
+        message: 'Direct user notification processed',
+        result,
+      });
+    } catch (err) {
+      console.error('[Admin] POST /users/:uid/notify error:', err.message);
+      res.status(500).json({ success: false, error: err.message || 'Failed to send direct notification' });
+    }
+  });
+
+  // ── GET /api/admin/baskets ────────────────────────────────────────────────
+  // List all curated public baskets for admin moderation
+  router.get('/baskets', verifyToken, requireAdmin('read'), async (req, res) => {
+    try {
+      const snap = await db.collection('public_baskets')
+        .orderBy('createdAt', 'desc')
+        .limit(100)
+        .get();
+
+      const baskets = snap.docs.map(d => {
+        const data = d.data() || {};
+        return {
+          id: d.id,
+          slug: data.slug || d.id,
+          title: data.title || 'Untitled Basket',
+          description: data.description || '',
+          creatorUid: data.creatorUid || '',
+          creatorName: data.creatorName || 'Unknown',
+          scriptsCount: Array.isArray(data.scripts) ? data.scripts.length : 0,
+          importsCount: Number(data.importsCount || 0),
+          viewsCount: Number(data.viewsCount || 0),
+          createdAt: data.createdAt?.toDate ? data.createdAt.toDate().toISOString() : (data.createdAt || null),
+        };
+      });
+
+      res.json({ success: true, baskets, count: baskets.length });
+    } catch (err) {
+      console.error('[Admin] GET /baskets error:', err.message);
+      res.status(500).json({ success: false, error: err.message || 'Failed to fetch baskets' });
+    }
+  });
+
+  // ── DELETE /api/admin/baskets/:slug ───────────────────────────────────────
+  router.delete('/baskets/:slug', verifyToken, requireAdmin('write'), async (req, res) => {
+    try {
+      const rawSlug = String(req.params.slug || '').trim().toLowerCase();
+      let basketRef = db.collection('public_baskets').doc(rawSlug);
+      let basketSnap = await basketRef.get();
+
+      if (!basketSnap.exists) {
+        const bySlug = await db.collection('public_baskets').where('slug', '==', rawSlug).limit(1).get();
+        if (!bySlug.empty) {
+          basketSnap = bySlug.docs[0];
+          basketRef = basketSnap.ref;
+        }
+      }
+
+      if (!basketSnap.exists) {
+        return res.status(404).json({ success: false, error: 'Basket not found' });
+      }
+
+      const data = basketSnap.data() || {};
+      await basketRef.delete();
+
+      await writeAuditLog({
+        actorUid: req.uid,
+        actorEmail: req.user?.email,
+        action: 'BASKET_MODERATED_DELETE',
+        targetUid: data.creatorUid || 'system',
+        payload: { slug: rawSlug, title: data.title || '' },
+      });
+
+      res.json({ success: true, message: `Public basket "${data.title || rawSlug}" removed` });
+    } catch (err) {
+      console.error('[Admin] DELETE /baskets/:slug error:', err.message);
+      res.status(500).json({ success: false, error: err.message || 'Failed to delete basket' });
+    }
+  });
+
   // ── GET /api/admin/audit-log ──────────────────────────────────────────────
   router.get('/audit-log', verifyToken, requireAdmin('read'), async (req, res) => {
     try {
@@ -1081,8 +1490,11 @@ module.exports = function adminRoutes(verifyToken, requireAdmin) {
 
     // 9. Cadence & Market Window
     try {
-      const { getMarketCadence, getISTDateTime } = require('../lib/time/istTime');
+      const { getPlatformConfig } = require('../lib/platformConfig');
+      await getPlatformConfig().catch(() => {});
+      const { getMarketCadence, getISTDateTime, getCadenceOverrideInMemory } = require('../lib/time/istTime');
       const cadence = getMarketCadence();
+      const cadenceOverride = typeof getCadenceOverrideInMemory === 'function' ? getCadenceOverrideInMemory() : { mode: 'AUTO' };
       const istNow = getISTDateTime();
       const metaSnap = await db.collection('system_meta').doc('cron_status').get().catch(() => null);
       const metaData = metaSnap?.exists ? metaSnap.data() : {};
@@ -1094,6 +1506,7 @@ module.exports = function adminRoutes(verifyToken, requireAdmin) {
           window: cadence.window,
           description: cadence.description,
           minIntervalMinutes: cadence.minIntervalMinutes,
+          overrideMode: cadence.overrideMode || cadenceOverride.mode || 'AUTO',
           currentTimeIST: `${istNow.dateIST} ${String(istNow.istHour).padStart(2, '0')}:${String(istNow.istMinute).padStart(2, '0')} IST`,
           lastWipeDate: metaData.lastWipeDate || 'None',
           lastRunAt: metaData.lastRunAt || 'None',
@@ -1337,13 +1750,15 @@ module.exports = function adminRoutes(verifyToken, requireAdmin) {
   });
 
   // ── POST /api/admin/system/flush-cache ─────────────────────────────────────
-  // Flush Redis rate-limit, live rates, and admin entitlement caches
+  // Flush Redis, Admin Entitlements, Platform Config, IPO AI Reports, or Chittorgarh caches
   router.post('/system/flush-cache', verifyToken, requireAdmin('write'), async (req, res) => {
     try {
+      const scope = ['all', 'redis', 'ipo_ai', 'fundamentals'].includes(req.body?.scope) ? req.body.scope : 'all';
       const { UPSTASH_ENABLED, redis } = require('../lib/redis/redisClient');
       let flushedKeys = 0;
+      const details = {};
 
-      if (UPSTASH_ENABLED && redis) {
+      if ((scope === 'all' || scope === 'redis') && UPSTASH_ENABLED && redis) {
         const patterns = ['ratelimit:*', 'rates:*', 'admin:entitlement:*'];
         for (const pattern of patterns) {
           try {
@@ -1356,6 +1771,46 @@ module.exports = function adminRoutes(verifyToken, requireAdmin) {
             console.warn(`[Admin] Cache flush pattern warning for ${pattern}:`, e.message);
           }
         }
+        details.redisKeys = flushedKeys;
+      }
+
+      // Clear local process caches safely
+      try {
+        const { invalidatePlatformConfigCache } = require('../lib/platformConfig');
+        invalidatePlatformConfigCache();
+      } catch {}
+
+      if (scope === 'all' || scope === 'ipo_ai') {
+        try {
+          const ipoAnalyzer = require('../lib/ipoAiAnalyzer');
+          if (ipoAnalyzer._memCache && typeof ipoAnalyzer._memCache.clear === 'function') {
+            details.ipoAiMemEntries = ipoAnalyzer._memCache.size;
+            ipoAnalyzer._memCache.clear();
+          }
+          const mongoDb = await getDb();
+          const [fundDel, sentDel, lockDel] = await Promise.all([
+            mongoDb.collection('ipo_fundamental_cache').deleteMany({}),
+            mongoDb.collection('ipo_sentiment_cache').deleteMany({}),
+            mongoDb.collection('ipo_analysis_locks').deleteMany({}),
+          ]);
+          details.ipoAiDbDocs = (fundDel.deletedCount || 0) + (sentDel.deletedCount || 0) + (lockDel.deletedCount || 0);
+          flushedKeys += details.ipoAiDbDocs;
+        } catch (aiErr) {
+          console.warn('[Admin] IPO AI cache flush warning:', aiErr.message);
+        }
+      }
+
+      if (scope === 'all' || scope === 'fundamentals') {
+        try {
+          const { clearChittorgarhCaches } = require('../lib/chittorgarhScraper');
+          if (typeof clearChittorgarhCaches === 'function') clearChittorgarhCaches();
+          const mongoDb = await getDb();
+          const fDel = await mongoDb.collection('ipo_fundamentals').deleteMany({});
+          details.fundamentalsDocs = fDel.deletedCount || 0;
+          flushedKeys += details.fundamentalsDocs;
+        } catch (fErr) {
+          console.warn('[Admin] Fundamentals cache flush warning:', fErr.message);
+        }
       }
 
       await writeAuditLog({
@@ -1363,16 +1818,168 @@ module.exports = function adminRoutes(verifyToken, requireAdmin) {
         actorEmail: req.user?.email,
         action: 'FLUSH_SYSTEM_CACHE',
         targetUid: 'system',
-        payload: { flushedKeys },
+        payload: { scope, flushedKeys, details },
       });
 
       res.json({
         success: true,
-        message: `Cache flushed successfully (${flushedKeys} keys removed)`,
+        message: `Cache flushed (${scope}): ${flushedKeys} cache items cleared`,
+        scope,
         flushedKeys,
+        details,
       });
     } catch (err) {
       console.error('[Admin] /system/flush-cache error:', err.message);
+      res.status(500).json({ success: false, error: err.message });
+    }
+  });
+
+  // ── POST /api/admin/system/reset-redis-circuit ─────────────────────────────
+  router.post('/system/reset-redis-circuit', verifyToken, requireAdmin('write'), async (req, res) => {
+    try {
+      const { resetCircuit, getCircuitStatus } = require('../lib/redis/redisClient');
+      if (typeof resetCircuit === 'function') resetCircuit();
+      const circuit = typeof getCircuitStatus === 'function' ? getCircuitStatus() : {};
+
+      await writeAuditLog({
+        actorUid: req.uid,
+        actorEmail: req.user?.email,
+        action: 'RESET_REDIS_CIRCUIT_BREAKER',
+        targetUid: 'system',
+        payload: circuit,
+      });
+
+      res.json({
+        success: true,
+        message: 'Upstash Redis circuit breaker manually reset',
+        circuit,
+      });
+    } catch (err) {
+      console.error('[Admin] /system/reset-redis-circuit error:', err.message);
+      res.status(500).json({ success: false, error: err.message });
+    }
+  });
+
+  // ── POST /api/admin/system/fiidii-sync ────────────────────────────────────
+  router.post('/system/fiidii-sync', verifyToken, requireAdmin('write'), async (req, res) => {
+    try {
+      const { syncDailyFiiDii } = require('../services/fiiDiiService');
+      const forceNotify = Boolean(req.body?.forceNotify);
+      const result = await syncDailyFiiDii({ force: true, forceNotify });
+
+      await writeAuditLog({
+        actorUid: req.uid,
+        actorEmail: req.user?.email,
+        action: 'MANUAL_FIIDII_SYNC',
+        targetUid: 'system',
+        payload: {
+          forceNotify,
+          success: Boolean(result?.success),
+          date: result?.date || result?.data?.date || null,
+          notified: result?.notified || false,
+        },
+      });
+
+      res.json({
+        success: Boolean(result?.success !== false),
+        message: forceNotify
+          ? 'FII/DII live sync + broadcast completed'
+          : 'FII/DII live institutional flow refreshed cleanly',
+        result,
+      });
+    } catch (err) {
+      console.error('[Admin] /system/fiidii-sync error:', err.message);
+      res.status(500).json({ success: false, error: err.message });
+    }
+  });
+
+  // ── GET /api/admin/system/config ──────────────────────────────────────────
+  router.get('/system/config', verifyToken, requireAdmin('read'), async (req, res) => {
+    try {
+      const { getPlatformConfig } = require('../lib/platformConfig');
+      const { getEffectivePlanLimits } = require('../lib/planLimits');
+      const [config, effectiveLimits] = await Promise.all([
+        getPlatformConfig({ forceRefresh: false }),
+        getEffectivePlanLimits({ forceRefresh: false }),
+      ]);
+
+      // Serialize Infinity as -1 so frontend inputs edit/display "Unlimited" reliably
+      const serializeTier = (t) => {
+        const out = { ...t };
+        for (const k of ['maxWatchlist', 'maxDailyAi', 'maxFamilyPans', 'maxBaskets']) {
+          if (out[k] === Infinity) out[k] = -1;
+        }
+        return out;
+      };
+
+      res.json({
+        success: true,
+        config,
+        effectivePlanLimits: {
+          basic: serializeTier(effectiveLimits.basic),
+          pro: serializeTier(effectiveLimits.pro),
+          premium: serializeTier(effectiveLimits.premium),
+        },
+      });
+    } catch (err) {
+      console.error('[Admin] GET /system/config error:', err.message);
+      res.status(500).json({ success: false, error: err.message });
+    }
+  });
+
+  // ── PATCH /api/admin/system/config ────────────────────────────────────────
+  router.patch('/system/config', verifyToken, requireAdmin('write'), async (req, res) => {
+    try {
+      const { savePlatformConfig } = require('../lib/platformConfig');
+      const { getEffectivePlanLimits } = require('../lib/planLimits');
+      const {
+        featureFlags,
+        planOverrides,
+        resetPlanOverrides,
+        cadenceConfig,
+        resetCadenceConfig,
+      } = req.body || {};
+
+      const updated = await savePlatformConfig(
+        { featureFlags, planOverrides, resetPlanOverrides, cadenceConfig, resetCadenceConfig },
+        req.user?.email || req.uid
+      );
+      const effectiveLimits = await getEffectivePlanLimits({ forceRefresh: true });
+
+      const serializeTier = (t) => {
+        const out = { ...t };
+        for (const k of ['maxWatchlist', 'maxDailyAi', 'maxFamilyPans', 'maxBaskets']) {
+          if (out[k] === Infinity) out[k] = -1;
+        }
+        return out;
+      };
+
+      await writeAuditLog({
+        actorUid: req.uid,
+        actorEmail: req.user?.email,
+        action: 'UPDATE_PLATFORM_CONFIG',
+        targetUid: 'system',
+        payload: {
+          featureFlags: updated.featureFlags,
+          resetPlanOverrides: Boolean(resetPlanOverrides),
+          resetCadenceConfig: Boolean(resetCadenceConfig),
+          planOverrides: updated.planOverrides,
+          cadenceConfig: updated.cadenceConfig,
+        },
+      });
+
+      res.json({
+        success: true,
+        message: 'Platform configuration & limits saved cleanly',
+        config: updated,
+        effectivePlanLimits: {
+          basic: serializeTier(effectiveLimits.basic),
+          pro: serializeTier(effectiveLimits.pro),
+          premium: serializeTier(effectiveLimits.premium),
+        },
+      });
+    } catch (err) {
+      console.error('[Admin] PATCH /system/config error:', err.message);
       res.status(500).json({ success: false, error: err.message });
     }
   });

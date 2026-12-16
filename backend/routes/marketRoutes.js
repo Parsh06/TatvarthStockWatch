@@ -122,6 +122,16 @@ module.exports = function marketRoutes(verifyToken) {
 
       console.log(`[IPO AI Analyze] Incoming request uid=${uid} company="${companyName || ''}" symbol="${symbol || ''}" objective="${objective || 'balanced'}"`);
 
+      const { getPlatformConfig } = require('../lib/platformConfig');
+      const cfg = await getPlatformConfig();
+      if (cfg?.featureFlags?.ipoAiEnabled === false) {
+        return res.status(503).json({
+          success: false,
+          error: 'FEATURE_DISABLED',
+          message: 'IPO AI Research Analyst is temporarily disabled by an administrator.',
+        });
+      }
+
       // Atomic daily AI quota reservation (no quota spent if identity check fails or hard gate triggers)
       reservation = await reserveAiQuota(uid);
       if (!reservation.allowed) {

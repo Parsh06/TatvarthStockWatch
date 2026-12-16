@@ -28,7 +28,10 @@ export default function UserTable({
   onApprove,
   onReject,
   onReAllow,
-  onRefresh
+  onRefresh,
+  hasMoreUsers,
+  loadingMore,
+  onLoadMore,
 }) {
   const [search, setSearch] = useState('')
   const [statusFilter, setStatusFilter] = useState('all') // 'all' | 'pending' | 'approved' | 'rejected'
@@ -533,18 +536,30 @@ export default function UserTable({
         </div>
 
         {!loading && filtered.length > 0 && (
-          <div className="px-4 py-3 border-t border-border/30 flex items-center justify-between">
+          <div className="px-4 py-3 border-t border-border/30 flex items-center justify-between flex-wrap gap-2">
             <p className="text-xs text-textMuted">
-              Showing {filtered.length} of {users.length} accounts
+              Showing {filtered.length} of {users.length} loaded accounts
               {statusFilter !== 'all' && ` (${statusFilter})`}
               {search && ` matching "${search}"`}
             </p>
-            <button
-              onClick={onRefresh}
-              className="flex items-center gap-1.5 text-xs text-textMuted hover:text-textPrimary transition"
-            >
-              <RefreshCw className="w-3 h-3" /> Refresh
-            </button>
+            <div className="flex items-center gap-3">
+              {hasMoreUsers && (
+                <button
+                  onClick={onLoadMore}
+                  disabled={loadingMore}
+                  className="px-3 py-1 rounded-lg bg-primary/15 hover:bg-primary/25 text-primary text-xs font-semibold transition flex items-center gap-1.5 disabled:opacity-50"
+                >
+                  {loadingMore && <Loader2 className="w-3 h-3 animate-spin" />}
+                  <span>{loadingMore ? 'Loading...' : 'Load More Users'}</span>
+                </button>
+              )}
+              <button
+                onClick={onRefresh}
+                className="flex items-center gap-1.5 text-xs text-textMuted hover:text-textPrimary transition"
+              >
+                <RefreshCw className="w-3 h-3" /> Refresh
+              </button>
+            </div>
           </div>
         )}
       </div>

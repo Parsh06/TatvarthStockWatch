@@ -333,7 +333,11 @@ async function runGlobalCronTick(options = {}) {
       return null;
     });
 
-    // 2. Market Hours Guard: evaluate trading cadence in IST
+    // 2. Market Hours Guard: refresh 5m cached platform cadence override & evaluate trading cadence in IST
+    try {
+      const { getPlatformConfig } = require('../lib/platformConfig');
+      await getPlatformConfig();
+    } catch {}
     const now = new Date();
     const cadence = getMarketCadence(now);
 

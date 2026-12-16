@@ -26,6 +26,7 @@ import PlanEditModal from './PlanEditModal'
 import DisableUserModal from './DisableUserModal'
 import AdminAuditTable from './AdminAuditTable'
 import MarketHolidaysTab from './MarketHolidaysTab'
+import MissionSuperControls from './MissionSuperControls'
 
 const TABS = [
   { id: 'system',    label: 'Mission Control & Services', icon: Cpu },
@@ -40,6 +41,8 @@ export default function AdminPage() {
 
   const [activeTab, setActiveTab] = useState('system')
   const [users, setUsers] = useState([])
+  const [nextPageToken, setNextPageToken] = useState(null)
+  const [loadingMoreUsers, setLoadingMoreUsers] = useState(false)
   const [stats, setStats] = useState(null)
   const [auditLogs, setAuditLogs] = useState([])
   const [servicesData, setServicesData] = useState(null)
@@ -98,12 +101,32 @@ export default function AdminPage() {
       const data = await apiClient('/api/admin/users?limit=200')
       if (data?.users) {
         setUsers(data.users)
+        setNextPageToken(data.nextPageToken || null)
       }
     } catch (err) {
       console.error('Failed to load users:', err)
       toast.error('Failed to load users list')
     }
   }, [])
+
+  const handleLoadMoreUsers = async () => {
+    if (!nextPageToken || loadingMoreUsers) return
+    setLoadingMoreUsers(true)
+    try {
+      const data = await apiClient(`/api/admin/users?limit=200&pageToken=${encodeURIComponent(nextPageToken)}`)
+      if (data?.users?.length) {
+        setUsers(prev => {
+          const seen = new Set(prev.map(u => u.uid))
+          return [...prev, ...data.users.filter(u => !seen.has(u.uid))]
+        })
+      }
+      setNextPageToken(data?.nextPageToken || null)
+    } catch (err) {
+      toast.error(err.message || 'Failed to load next users page')
+    } finally {
+      setLoadingMoreUsers(false)
+    }
+  }
 
   const fetchStats = useCallback(async () => {
     try {
@@ -259,11 +282,14 @@ export default function AdminPage() {
     }
   }
 
-  const handleFlushCache = async () => {
+  const handleFlushCache = async (scope = 'all') => {
     if (!canWrite) return toast.error('Write entitlement required')
-    setExecutingOp('cache')
+    setExecutingOp(scope === 'ipo_ai' ? 'cache_ai' : scope === 'fundamentals' ? 'cache_fund' : 'cache')
     try {
-      const res = await apiClient('/api/admin/system/flush-cache', { method: 'POST' })
+      const res = await apiClient('/api/admin/system/flush-cache', {
+        method: 'POST',
+        body: JSON.stringify({ scope }),
+      })
       toast.success(res?.message || 'Cache flushed')
       fetchServicesStatus()
       fetchAuditLogs()
@@ -271,6 +297,38 @@ export default function AdminPage() {
       toast.error(err.message || 'Cache flush failed')
     } finally {
       setExecutingOp(null)
+    }
+  }
+
+  const handleFiiDiiSync = async (forceNotify = false) => {
+    if (!canWrite) return toast.error('Write entitlement required')
+    setExecutingOp(forceNotify ? 'fiidii_notify' : 'fiidii')
+    try {
+      const res = await apiClient('/api/admin/system/fiidii-sync', {
+        method: 'POST',
+        body: JSON.stringify({ forceNotify }),
+      })
+      toast.success(res?.message || 'FII/DII institutional data synced')
+      fetchAuditLogs()
+    } catch (err) {
+      toast.error(err.message || 'FII/DII sync failed')
+    } finally {
+      setExecutingOp(null)
+    }
+  }
+
+  const handleResetRedisCircuit = async () => {
+    if (!canWrite) return toast.error('Write entitlement required')
+    setTestingService('redis_circuit')
+    try {
+      await apiClient('/api/admin/system/reset-redis-circuit', { method: 'POST' })
+      toast.success('Redis circuit breaker manually reset')
+      fetchServicesStatus()
+      fetchAuditLogs()
+    } catch (err) {
+      toast.error(err.message || 'Failed to reset Redis circuit')
+    } finally {
+      setTestingService(null)
     }
   }
 
@@ -713,7 +771,7 @@ export default function AdminPage() {
 
               {/* Flush Cache */}
               <button
-                onClick={handleFlushCache}
+                onClick={() => handleFlushCache('all')}
                 disabled={!canWrite || executingOp !== null}
                 className={clsx(
                   'flex flex-col gap-1 p-4 rounded-2xl border text-left transition-all',
@@ -725,11 +783,95 @@ export default function AdminPage() {
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-bold text-textPrimary group-hover:text-accent-teal transition-colors flex items-center gap-1.5">
                     <Layers className="w-3.5 h-3.5 text-accent-teal" />
-                    Flush Cache
+                    Flush All Caches
                   </span>
                   {executingOp === 'cache' && <RefreshCw className="w-3.5 h-3.5 animate-spin text-accent-teal" />}
                 </div>
-                <span className="text-[11px] text-textMuted">Clear rate-limit keys & live rates cache</span>
+                <span className="text-[11px] text-textMuted">Clear Redis, IPO AI & Fundamentals caches</span>
+              </button>
+
+              {/* Flush IPO AI Reports */}
+              <button
+                onClick={() => handleFlushCache('ipo_ai')}
+                disabled={!canWrite || executingOp !== null}
+                className={clsx(
+                  'flex flex-col gap-1 p-4 rounded-2xl border text-left transition-all',
+                  canWrite
+                    ? 'bg-surface hover:bg-surfaceHover border-border hover:border-primary/50 group'
+                    : 'bg-surface/50 opacity-60 cursor-not-allowed border-border'
+                )}
+              >
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-textPrimary group-hover:text-primary transition-colors flex items-center gap-1.5">
+                    <Sparkles className="w-3.5 h-3.5 text-primary" />
+                    Flush IPO AI Cache
+                  </span>
+                  {executingOp === 'cache_ai' && <RefreshCw className="w-3.5 h-3.5 animate-spin text-primary" />}
+                </div>
+                <span className="text-[11px] text-textMuted">Purge stored IPO AI dossiers & locks</span>
+              </button>
+
+              {/* Flush Chittorgarh Fundamentals Cache */}
+              <button
+                onClick={() => handleFlushCache('fundamentals')}
+                disabled={!canWrite || executingOp !== null}
+                className={clsx(
+                  'flex flex-col gap-1 p-4 rounded-2xl border text-left transition-all',
+                  canWrite
+                    ? 'bg-surface hover:bg-surfaceHover border-border hover:border-indigo-400/50 group'
+                    : 'bg-surface/50 opacity-60 cursor-not-allowed border-border'
+                )}
+              >
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-textPrimary group-hover:text-indigo-400 transition-colors flex items-center gap-1.5">
+                    <Layers className="w-3.5 h-3.5 text-indigo-400" />
+                    Flush Fundamentals
+                  </span>
+                  {executingOp === 'cache_fund' && <RefreshCw className="w-3.5 h-3.5 animate-spin text-indigo-400" />}
+                </div>
+                <span className="text-[11px] text-textMuted">Clear Chittorgarh IPO fundamentals cache</span>
+              </button>
+
+              {/* FII / DII Live Sync */}
+              <button
+                onClick={() => handleFiiDiiSync(false)}
+                disabled={!canWrite || executingOp !== null}
+                className={clsx(
+                  'flex flex-col gap-1 p-4 rounded-2xl border text-left transition-all',
+                  canWrite
+                    ? 'bg-surface hover:bg-surfaceHover border-border hover:border-amber-500/50 group'
+                    : 'bg-surface/50 opacity-60 cursor-not-allowed border-border'
+                )}
+              >
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-textPrimary group-hover:text-amber-400 transition-colors flex items-center gap-1.5">
+                    <TrendingUp className="w-3.5 h-3.5 text-amber-400" />
+                    Sync FII / DII Flow
+                  </span>
+                  {executingOp === 'fiidii' && <RefreshCw className="w-3.5 h-3.5 animate-spin text-amber-400" />}
+                </div>
+                <span className="text-[11px] text-textMuted">Fetch latest NSE/NSDL institutional data</span>
+              </button>
+
+              {/* FII / DII Live Sync + Broadcast */}
+              <button
+                onClick={() => handleFiiDiiSync(true)}
+                disabled={!canWrite || executingOp !== null}
+                className={clsx(
+                  'flex flex-col gap-1 p-4 rounded-2xl border text-left transition-all',
+                  canWrite
+                    ? 'bg-surface hover:bg-surfaceHover border-border hover:border-emerald-500/50 group'
+                    : 'bg-surface/50 opacity-60 cursor-not-allowed border-border'
+                )}
+              >
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-textPrimary group-hover:text-emerald-400 transition-colors flex items-center gap-1.5">
+                    <Bell className="w-3.5 h-3.5 text-emerald-400" />
+                    FII/DII Sync + Notify
+                  </span>
+                  {executingOp === 'fiidii_notify' && <RefreshCw className="w-3.5 h-3.5 animate-spin text-emerald-400" />}
+                </div>
+                <span className="text-[11px] text-textMuted">Sync flow & force-broadcast Push/Telegram</span>
               </button>
 
               {/* Daily Wipe */}
@@ -1211,17 +1353,31 @@ export default function AdminPage() {
                   </div>
                 </div>
 
-                <div className="pt-2 border-t border-border/30 flex items-center justify-between">
-                  <span className="text-[11px] text-textMuted">
-                    {testResults.redis ? `Ping: ${testResults.redis.message}` : 'Global Limiting'}
+                <div className="pt-2 border-t border-border/30 flex items-center justify-between gap-2">
+                  <span className="text-[11px] text-textMuted truncate">
+                    {servicesData?.redis?.details?.circuitOpen
+                      ? 'Circuit OPEN (Fallback Active)'
+                      : (testResults.redis ? `Ping: ${testResults.redis.message}` : 'Global Limiting')}
                   </span>
-                  <button
-                    onClick={() => handleTestService('redis')}
-                    disabled={testingService === 'redis'}
-                    className="text-xs font-medium text-primary hover:underline flex items-center gap-1 disabled:opacity-50"
-                  >
-                    {testingService === 'redis' ? <RefreshCw className="w-3 h-3 animate-spin" /> : 'Test Ping'}
-                  </button>
+                  <div className="flex items-center gap-2.5 flex-shrink-0">
+                    {canWrite && (
+                      <button
+                        onClick={handleResetRedisCircuit}
+                        disabled={testingService === 'redis_circuit'}
+                        className="text-xs font-medium text-amber-400 hover:underline flex items-center gap-1 disabled:opacity-50"
+                        title="Reset Upstash Redis Circuit Breaker"
+                      >
+                        {testingService === 'redis_circuit' ? <RefreshCw className="w-3 h-3 animate-spin" /> : 'Reset Circuit'}
+                      </button>
+                    )}
+                    <button
+                      onClick={() => handleTestService('redis')}
+                      disabled={testingService === 'redis'}
+                      className="text-xs font-medium text-primary hover:underline flex items-center gap-1 disabled:opacity-50"
+                    >
+                      {testingService === 'redis' ? <RefreshCw className="w-3 h-3 animate-spin" /> : 'Test Ping'}
+                    </button>
+                  </div>
                 </div>
               </div>
 
@@ -1347,6 +1503,8 @@ export default function AdminPage() {
               </div>
             </div>
           </div>
+
+          <MissionSuperControls canWrite={canWrite} onAuditChange={fetchAuditLogs} />
         </div>
       )}
 
@@ -1485,6 +1643,9 @@ export default function AdminPage() {
             onReject={handleRejectUser}
             onReAllow={handleReAllowUser}
             onRefresh={fetchUsers}
+            hasMoreUsers={Boolean(nextPageToken)}
+            loadingMore={loadingMoreUsers}
+            onLoadMore={handleLoadMoreUsers}
           />
         </div>
       )}

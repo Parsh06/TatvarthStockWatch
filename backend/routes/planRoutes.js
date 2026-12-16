@@ -11,14 +11,19 @@
 
 const express = require('express');
 const { db, admin } = require('../lib/firebaseAdmin');
-const { PLAN_LIMITS } = require('../lib/planLimits');
+const { getEffectivePlanLimits } = require('../lib/planLimits');
 
 module.exports = function (verifyToken) {
   const router = express.Router();
 
   // ── GET /api/plans (Public) ─────────────────────────────────────────────────
-  router.get('/', (req, res) => {
-    res.setHeader('Cache-Control', 'public, max-age=300, s-maxage=3600, stale-while-revalidate=86400');
+  router.get('/', async (req, res) => {
+    const limitsMap = await getEffectivePlanLimits();
+    const b = limitsMap.basic;
+    const p = limitsMap.pro;
+    const pr = limitsMap.premium;
+
+    res.setHeader('Cache-Control', 'public, max-age=60, s-maxage=300, stale-while-revalidate=3600');
     res.json({
       success: true,
       plans: [
@@ -26,13 +31,13 @@ module.exports = function (verifyToken) {
           id: 'basic',
           name: 'Basic (Free)',
           tagline: 'Essential monitoring for active retail investors',
-          priceMonthly: 0,
-          priceAnnual: 0,
-          limits: PLAN_LIMITS.basic,
+          priceMonthly: b.priceMonthly,
+          priceAnnual: b.priceAnnual,
+          limits: b,
           features: [
-            'Up to 5 Watchlist Scrips',
-            '3 Daily Gemini AI PDF Analyses',
-            '1 Family PAN Allotment Tracking',
+            b.maxWatchlist === Infinity ? 'Unlimited Watchlist Scrips' : `Up to ${b.maxWatchlist} Watchlist Scrips`,
+            b.maxDailyAi === Infinity ? 'Unlimited Daily AI Analyses' : `${b.maxDailyAi} Daily Gemini AI PDF Analyses`,
+            b.maxFamilyPans === Infinity ? 'Unlimited Family PANs' : `${b.maxFamilyPans} Family PAN Allotment Tracking`,
             'Real-Time BSE & NSE Filings',
             'Standard Web Push Notifications',
             'Community Support',
@@ -43,15 +48,15 @@ module.exports = function (verifyToken) {
           id: 'pro',
           name: 'Pro Trader',
           tagline: 'High-speed institutional research & automated alerts',
-          priceMonthly: 999,
-          priceAnnual: 8999,
-          limits: PLAN_LIMITS.pro,
+          priceMonthly: p.priceMonthly,
+          priceAnnual: p.priceAnnual,
+          limits: p,
           features: [
-            'Up to 50 Watchlist Scrips',
-            'Unlimited Gemini AI PDF Vision Analysis',
-            '10 Family PANs with Automated Allotment Radar',
+            p.maxWatchlist === Infinity ? 'Unlimited Watchlist Scrips' : `Up to ${p.maxWatchlist} Watchlist Scrips`,
+            p.maxDailyAi === Infinity ? 'Unlimited Gemini AI PDF Vision Analysis' : `${p.maxDailyAi} Daily Gemini AI Analyses`,
+            p.maxFamilyPans === Infinity ? 'Unlimited Family PANs' : `${p.maxFamilyPans} Family PANs with Automated Allotment Radar`,
             'CSV & Excel Spreadsheet Data Export',
-            'Up to 5 Curated Shareable Baskets',
+            p.maxBaskets === Infinity ? 'Unlimited Shareable Baskets' : `Up to ${p.maxBaskets} Curated Shareable Baskets`,
             'High-Priority Instant Push Notifications',
             'Priority Email & Telegram Support',
           ],
@@ -61,15 +66,15 @@ module.exports = function (verifyToken) {
           id: 'premium',
           name: 'Premium HNI',
           tagline: 'Maximum power for Family Offices & institutional investors',
-          priceMonthly: 1999,
-          priceAnnual: 17999,
-          limits: PLAN_LIMITS.premium,
+          priceMonthly: pr.priceMonthly,
+          priceAnnual: pr.priceAnnual,
+          limits: pr,
           features: [
-            'Unlimited Watchlist Scrips (Zero Caps)',
-            'Unlimited Priority Gemini AI Vision & Research Briefs',
-            'Unlimited Family PANs (Multi-Registrar)',
+            pr.maxWatchlist === Infinity ? 'Unlimited Watchlist Scrips (Zero Caps)' : `Up to ${pr.maxWatchlist} Watchlist Scrips`,
+            pr.maxDailyAi === Infinity ? 'Unlimited Priority Gemini AI Vision & Research Briefs' : `${pr.maxDailyAi} Daily Priority AI Briefs`,
+            pr.maxFamilyPans === Infinity ? 'Unlimited Family PANs (Multi-Registrar)' : `Up to ${pr.maxFamilyPans} Family PANs`,
             'Instant Automated Allotment Radar Across All IPOs',
-            'Unlimited Curated Shareable Baskets',
+            pr.maxBaskets === Infinity ? 'Unlimited Curated Shareable Baskets' : `Up to ${pr.maxBaskets} Curated Shareable Baskets`,
             'CSV & Excel Data Export',
             '1-on-1 VIP WhatsApp Concierge Support',
           ],
@@ -99,9 +104,10 @@ module.exports = function (verifyToken) {
       }
 
       const axios = require('axios');
+      const limitsMap = await getEffectivePlanLimits();
       const price = billing === 'annual'
-        ? PLAN_LIMITS[targetPlan].priceAnnual
-        : PLAN_LIMITS[targetPlan].priceMonthly;
+        ? limitsMap[targetPlan].priceAnnual
+        : limitsMap[targetPlan].priceMonthly;
 
       const auth = Buffer.from(`${process.env.RAZORPAY_KEY_ID}:${process.env.RAZORPAY_KEY_SECRET}`).toString('base64');
       const orderRes = await axios.post('https://api.razorpay.com/v1/orders', {
@@ -171,10 +177,11 @@ module.exports = function (verifyToken) {
       }
 
       const uid = req.uid;
+      const limitsMap = await getEffectivePlanLimits();
       const durationMonths = billing === 'annual' ? 12 : 1;
       const price = billing === 'annual'
-        ? PLAN_LIMITS[targetPlan].priceAnnual
-        : PLAN_LIMITS[targetPlan].priceMonthly;
+        ? limitsMap[targetPlan].priceAnnual
+        : limitsMap[targetPlan].priceMonthly;
 
       const now = new Date();
       const expiresAt = new Date();
@@ -240,10 +247,11 @@ module.exports = function (verifyToken) {
       const { plan: targetPlan, billing, paymentMethod, paymentRef } = validation.data;
 
       const uid = req.uid;
+      const limitsMap = await getEffectivePlanLimits();
       const durationMonths = billing === 'annual' ? 12 : 1;
       const price = billing === 'annual'
-        ? PLAN_LIMITS[targetPlan].priceAnnual
-        : PLAN_LIMITS[targetPlan].priceMonthly;
+        ? limitsMap[targetPlan].priceAnnual
+        : limitsMap[targetPlan].priceMonthly;
 
       // Instant Activation (Sandbox / Mock / UPI Gateway hook)
       const now = new Date();

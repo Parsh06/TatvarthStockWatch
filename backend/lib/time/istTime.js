@@ -266,7 +266,33 @@ function clearMarketHolidaysInMemory() {
  * - Saturday Board Outcomes (Sat 09:00 - 23:45 IST): 5 min cadence
  * - Deep Night (23:46 - 07:29 IST) & Sunday: 30 min minimum interval
  */
-function getMarketCadence(date = new Date()) {
+let _cadenceOverride = {
+  mode: 'AUTO', // 'AUTO' | 'UNRESTRICTED' | 'ECO' | 'CUSTOM'
+  windowMinutes: {},
+};
+
+function setCadenceOverrideInMemory(cfg = {}) {
+  const mode = ['AUTO', 'UNRESTRICTED', 'ECO', 'CUSTOM'].includes(String(cfg?.mode || '').toUpperCase())
+    ? String(cfg.mode).toUpperCase()
+    : 'AUTO';
+  const windowMinutes = {};
+  if (cfg?.windowMinutes && typeof cfg.windowMinutes === 'object') {
+    for (const [k, v] of Object.entries(cfg.windowMinutes)) {
+      const n = Number(v);
+      if (Number.isFinite(n) && n >= 0 && n <= 180) {
+        windowMinutes[k] = Math.floor(n);
+      }
+    }
+  }
+  _cadenceOverride = { mode, windowMinutes };
+  return _cadenceOverride;
+}
+
+function getCadenceOverrideInMemory() {
+  return { ..._cadenceOverride, windowMinutes: { ..._cadenceOverride.windowMinutes } };
+}
+
+function computeBaseMarketCadence(date = new Date()) {
   if (process.env.DISABLE_CADENCE_GUARD === 'true') {
     return {
       window: 'UNRESTRICTED',
@@ -300,25 +326,23 @@ function getMarketCadence(date = new Date()) {
   }
 
   // 0b. Official Trading Holiday Check (NSE/BSE Closed during market hours)
-  // If an official holiday falls on a weekday, treat as off-market: 30m idle cadence
   const holiday = getHolidayInfo(dateIST);
   if (holiday && holiday.isClosed && isWeekday) {
     return {
       window: 'MARKET_HOLIDAY',
       isWeekend: true,
-      minIntervalMinutes: 30, // 30-min idle cadence, conserving 100% bandwidth & CPU
+      minIntervalMinutes: 30,
       holidayName: holiday.name,
       description: `Market Holiday (${holiday.name}): 30-minute off-market cadence`,
     };
   }
 
   // 1. Weekdays Core Trading (Mon-Fri 08:30 to 16:00 IST): 30-second ultra-high-frequency polling
-  // Runs on dynamic 30-second worker loop for zero-delay live statutory filing ingestion
   if (isWeekday && currentMinutes >= t0830 && currentMinutes <= t1600) {
     return {
       window: 'CORE_TRADING_HOURS',
       isWeekend: false,
-      minIntervalMinutes: 0, // 0-min delay: executes on every 30s worker tick
+      minIntervalMinutes: 0,
       description: 'Weekday Core Trading (08:30 - 16:00 IST): 30-second ultra-high-frequency polling',
     };
   }
@@ -328,7 +352,7 @@ function getMarketCadence(date = new Date()) {
     return {
       window: 'EVENING_RESULTS_HOURS',
       isWeekend: false,
-      minIntervalMinutes: 2, // 2-minute cadence
+      minIntervalMinutes: 2,
       description: 'Weekday Evening Results (16:00 - 23:45 IST): 2-minute cadence',
     };
   }
@@ -338,7 +362,7 @@ function getMarketCadence(date = new Date()) {
     return {
       window: 'PRE_MARKET_HOURS',
       isWeekend: false,
-      minIntervalMinutes: 2, // 2-minute cadence
+      minIntervalMinutes: 2,
       description: 'Weekday Pre-Market (07:30 - 08:30 IST): 2-minute cadence',
     };
   }
@@ -348,7 +372,7 @@ function getMarketCadence(date = new Date()) {
     return {
       window: 'SATURDAY_BOARD_MEETINGS',
       isWeekend: true,
-      minIntervalMinutes: 5, // Normal weekend 5-minute cadence
+      minIntervalMinutes: 5,
       description: 'Saturday Corporate Filings (09:00 - 23:45 IST): 5-minute normal cadence',
     };
   }
@@ -358,7 +382,7 @@ function getMarketCadence(date = new Date()) {
     return {
       window: 'SUNDAY_OFF_MARKET',
       isWeekend: true,
-      minIntervalMinutes: 30, // Normal Sunday 30-minute cadence
+      minIntervalMinutes: 30,
       description: 'Sunday Off-Market: 30-minute cadence',
     };
   }
@@ -372,12 +396,51 @@ function getMarketCadence(date = new Date()) {
   };
 }
 
+function getMarketCadence(date = new Date()) {
+  const base = computeBaseMarketCadence(date);
+  if (process.env.DISABLE_CADENCE_GUARD === 'true') return base;
+
+  const mode = _cadenceOverride?.mode || 'AUTO';
+  if (mode === 'UNRESTRICTED') {
+    return {
+      ...base,
+      minIntervalMinutes: 0,
+      overrideMode: 'UNRESTRICTED',
+      description: `[Admin Override: UNRESTRICTED] ${base.window} running at full speed (0m throttle)`,
+    };
+  }
+
+  if (mode === 'ECO') {
+    const ecoMinutes = base.window === 'CORE_TRADING_HOURS' ? Math.max(base.minIntervalMinutes, 2) : Math.max(base.minIntervalMinutes, 60);
+    return {
+      ...base,
+      minIntervalMinutes: ecoMinutes,
+      overrideMode: 'ECO',
+      description: `[Admin Override: ECO] ${base.window} throttled to ${ecoMinutes}-minute bandwidth-saver cadence`,
+    };
+  }
+
+  if (mode === 'CUSTOM' && _cadenceOverride.windowMinutes?.[base.window] !== undefined) {
+    const customMin = _cadenceOverride.windowMinutes[base.window];
+    return {
+      ...base,
+      minIntervalMinutes: customMin,
+      overrideMode: 'CUSTOM',
+      description: `[Admin Override: CUSTOM] ${base.window} set to ${customMin}-minute cadence`,
+    };
+  }
+
+  return base;
+}
+
 module.exports = {
   getISTDateTime,
   getISTDateString,
   getISTHour,
   getISTDayOfWeek,
   getMarketCadence,
+  setCadenceOverrideInMemory,
+  getCadenceOverrideInMemory,
   parseToISTDateString,
   isWithinIpoDispatchWindow,
   isIpoAllotmentCheckWindow,

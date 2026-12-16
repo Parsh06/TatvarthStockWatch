@@ -335,6 +335,19 @@ app.post('/api/auth/onboarding-request', verifyToken, async (req, res) => {
       return res.json({ success: true, approvalStatus: 'pending', isNewRequest: true, notifyResult });
     }
 
+    // New user document creation — enforce global registrationsOpen feature flag
+    if (!wasPreviouslyApproved) {
+      const { getPlatformConfig } = require('./lib/platformConfig');
+      const cfg = await getPlatformConfig();
+      if (cfg?.featureFlags?.registrationsOpen === false) {
+        return res.status(403).json({
+          success: false,
+          code: 'REGISTRATIONS_CLOSED',
+          error: 'New user registrations are temporarily closed by the administrator.',
+        });
+      }
+    }
+
     // New user document creation
     const initialStatus = wasPreviouslyApproved ? 'approved' : 'pending';
     const isPending = initialStatus === 'pending';
@@ -422,6 +435,22 @@ app.post('/api/auth/resend-approval-notification', verifyToken, async (req, res)
     });
   } catch (err) {
     console.error('[Resend Approval Notification Error]', err.message);
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// Public light endpoint exposing active runtime feature flags (cached 5m in-memory)
+app.get('/api/system/platform-config', async (req, res) => {
+  try {
+    const { getPlatformConfig } = require('./lib/platformConfig');
+    const cfg = await getPlatformConfig();
+    res.setHeader('Cache-Control', 'public, max-age=60, s-maxage=120');
+    res.json({
+      success: true,
+      featureFlags: cfg.featureFlags,
+      updatedAt: cfg.updatedAt,
+    });
+  } catch (err) {
     res.status(500).json({ success: false, error: err.message });
   }
 });

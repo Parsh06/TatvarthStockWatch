@@ -25,34 +25,49 @@ const SEVERITY_CONFIG = {
 
 export default function SystemBroadcastBanner() {
   const [broadcast, setBroadcast] = useState(null)
+  const [maintenance, setMaintenance] = useState(null)
   const [dismissed, setDismissed] = useState(false)
 
   useEffect(() => {
     let mounted = true
-    apiClient('/api/health/broadcast')
-      .then((res) => {
-        if (mounted && res?.broadcast?.active && res?.broadcast?.message) {
-          const key = `sw_broadcast_dismissed_${res.broadcast.updatedAt || 'active'}`
-          if (sessionStorage.getItem(key)) {
-            setDismissed(true)
-          }
-          setBroadcast(res.broadcast)
+    Promise.allSettled([
+      apiClient('/api/health/broadcast'),
+      apiClient('/api/system/platform-config'),
+    ]).then(([bRes, cRes]) => {
+      if (!mounted) return
+      const res = bRes.status === 'fulfilled' ? bRes.value : null
+      if (res?.broadcast?.active && res?.broadcast?.message) {
+        const key = `sw_broadcast_dismissed_${res.broadcast.updatedAt || 'active'}`
+        if (sessionStorage.getItem(key)) {
+          setDismissed(true)
         }
-      })
-      .catch(() => {})
+        setBroadcast(res.broadcast)
+      }
+      const cfg = cRes.status === 'fulfilled' ? cRes.value : null
+      if (cfg?.featureFlags?.maintenanceMode) {
+        setMaintenance({
+          active: true,
+          title: 'MAINTENANCE MODE',
+          severity: 'urgent',
+          dismissible: false,
+          message: cfg.featureFlags.maintenanceMessage || 'Scheduled maintenance in progress.',
+        })
+      }
+    })
 
     return () => {
       mounted = false
     }
   }, [])
 
-  if (!broadcast || !broadcast.active || dismissed) return null
+  const activeBanner = maintenance || (!dismissed && broadcast?.active ? broadcast : null)
+  if (!activeBanner) return null
 
-  const config = SEVERITY_CONFIG[broadcast.severity] || SEVERITY_CONFIG.info
+  const config = SEVERITY_CONFIG[activeBanner.severity] || SEVERITY_CONFIG.info
   const Icon = config.icon
 
   const handleDismiss = () => {
-    const key = `sw_broadcast_dismissed_${broadcast.updatedAt || 'active'}`
+    const key = `sw_broadcast_dismissed_${activeBanner.updatedAt || 'active'}`
     sessionStorage.setItem(key, '1')
     setDismissed(true)
   }
@@ -74,14 +89,14 @@ export default function SystemBroadcastBanner() {
           <div className="flex items-center gap-2.5 min-w-0">
             <Icon className="w-4 h-4 flex-shrink-0" />
             <div className="flex items-center gap-2 flex-wrap text-xs font-medium">
-              {broadcast.title && (
-                <strong className="font-bold uppercase tracking-wider">{broadcast.title}:</strong>
+              {activeBanner.title && (
+                <strong className="font-bold uppercase tracking-wider">{activeBanner.title}:</strong>
               )}
-              <span className="text-textPrimary">{broadcast.message}</span>
+              <span className="text-textPrimary">{activeBanner.message}</span>
             </div>
           </div>
 
-          {broadcast.dismissible !== false && (
+          {activeBanner.dismissible !== false && (
             <button
               onClick={handleDismiss}
               className="p-1 rounded-lg text-textMuted hover:text-textPrimary hover:bg-white/10 transition flex-shrink-0"

@@ -81,7 +81,17 @@ module.exports = function createAnalyzeRouter(verifyToken) {
         });
       }
 
-      // ── 2b. Check Daily AI Quota for new generation ────────────────────────
+      // ── 2b. Check Global Feature Flag & Daily AI Quota for new generation ───
+      const { getPlatformConfig } = require('../lib/platformConfig');
+      const cfg = await getPlatformConfig();
+      if (cfg?.featureFlags?.announcementAiEnabled === false) {
+        return res.status(503).json({
+          success: false,
+          error: 'Announcement AI analysis is currently disabled by an administrator.',
+          code: 'FEATURE_DISABLED',
+        });
+      }
+
       const { checkAndConsumeAiQuota } = require('../lib/planLimits');
       const quotaCheck = await checkAndConsumeAiQuota(req.uid);
       if (!quotaCheck.allowed) {

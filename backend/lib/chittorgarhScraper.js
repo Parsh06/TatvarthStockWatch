@@ -831,6 +831,11 @@ async function fetchIpoFundamentals(companyName, options = {}) {
   }
 }
 
+function clearChittorgarhCaches() {
+  _directoryCache = null;
+  _fundamentalsMemCache.clear();
+}
+
 module.exports = {
   getChittorgarhDirectory,
   findChittorgarhEntry,
@@ -838,4 +843,5 @@ module.exports = {
   evaluateFundamentalVerdict,
   fetchIpoFundamentals,
   sanitizeUntrustedText,
+  clearChittorgarhCaches,
 };
