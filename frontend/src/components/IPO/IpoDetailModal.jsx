@@ -1772,7 +1772,7 @@ export default function IpoDetailModal({ ipo, onClose }) {
                   ...ipo,
                   chittorgarh_id: fundamentals?.chittorgarhId || ipo?.chittorgarh_id,
                 }}
-                cachedReport={aiReportsCache[`${ipo?.company_name}:balanced`] || null}
+                cachedReports={aiReportsCache}
                 onReportCached={(obj, data) => {
                   setAiReportsCache(prev => ({ ...prev, [`${ipo?.company_name}:${obj}`]: data }));
                 }}

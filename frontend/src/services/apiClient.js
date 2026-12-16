@@ -351,7 +351,12 @@ async function handleResponse(res, url, options) {
       }
     }
 
-    throw new Error(parsed?.error || `API ${options.method || 'GET'} ${url} failed (${res.status}): ${text}`)
+    const errMsg = parsed?.message || parsed?.error || `API ${options.method || 'GET'} ${url} failed (${res.status}): ${text}`
+    const apiErr = new Error(errMsg)
+    apiErr.status = res.status
+    apiErr.data = parsed
+    apiErr.code = parsed?.code || parsed?.error || null
+    throw apiErr
   }
 
   return res.json()

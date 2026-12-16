@@ -396,12 +396,37 @@ async function resolveVerifiedIpo(rawRequest, deps = {}) {
   const [nseListRes, cgDirRes, igFeedRes] = await Promise.allSettled([
     deps.fetchNseCatalog ? deps.fetchNseCatalog() : fetchNseIpoCatalog(),
     deps.fetchChittorgarhDir ? deps.fetchChittorgarhDir() : getChittorgarhDirectory(),
-    deps.fetchGmpFeed ? deps.fetchGmpFeed() : fetchIpoGmpData(1, ''),
+    deps.fetchGmpFeed ? deps.fetchGmpFeed() : fetchIpoGmpData(1, companyName),
   ]);
 
   const nseCatalog = nseListRes.status === 'fulfilled' && Array.isArray(nseListRes.value) ? nseListRes.value : [];
-  const cgDir = cgDirRes.status === 'fulfilled' && Array.isArray(cgDirRes.value) ? cgDirRes.value : [];
-  const igItems = igFeedRes.status === 'fulfilled' && igFeedRes.value?.ipos ? igFeedRes.value.ipos : [];
+  const rawCgVal = cgDirRes.status === 'fulfilled' ? cgDirRes.value : null;
+  const cgDir = Array.isArray(rawCgVal)
+    ? rawCgVal
+    : (Array.isArray(rawCgVal?.entries) ? rawCgVal.entries : []);
+
+  const rawIgVal = igFeedRes.status === 'fulfilled' ? igFeedRes.value : null;
+  let igItems = Array.isArray(rawIgVal?.data)
+    ? rawIgVal.data
+    : (Array.isArray(rawIgVal?.ipos) ? rawIgVal.ipos : []);
+
+  // If targeted search on igFeed yielded nothing, do quick broad page-1 lookup (free memory/service cache)
+  if (!deps.fetchGmpFeed && igItems.length === 0 && companyName) {
+    try {
+      const broad = await fetchIpoGmpData(1, '');
+      igItems = Array.isArray(broad?.data) ? broad.data : [];
+    } catch {}
+  }
+
+  const extractCgId = (x) => {
+    if (!x) return '';
+    if (x.id) return String(x.id);
+    if (x.url) {
+      const m = String(x.url).match(/\/(\d+)\/?$/);
+      if (m) return m[1];
+    }
+    return '';
+  };
 
   const nseMatchInfo = findBestCandidate(
     companyName || symbolHint,
@@ -419,18 +444,18 @@ async function resolveVerifiedIpo(rawRequest, deps = {}) {
     symbolHint || nseMatchInfo.match?.symbol,
     cgIdNum,
     cgDir,
-    x => x.companyName,
+    x => x.name || x.companyName,
     null,
-    x => x.id
+    extractCgId
   );
 
   const igMatchInfo = findBestCandidate(
-    companyName || nseMatchInfo.match?.companyName || cgMatchInfo.match?.companyName,
+    companyName || nseMatchInfo.match?.companyName || cgMatchInfo.match?.name || cgMatchInfo.match?.companyName,
     symbolHint || nseMatchInfo.match?.symbol,
     ipoIdHint,
     igItems,
-    x => x.name || x.company_short_name,
-    x => x.nse_symbol,
+    x => x.company_name || x.name || x.company_short_name,
+    x => x.nse_symbol || x.symbol,
     x => x.id ? String(x.id) : ''
   );
 
@@ -440,7 +465,7 @@ async function resolveVerifiedIpo(rawRequest, deps = {}) {
 
   // Ambiguity check: reject if two matched sources refer to completely different dates (> 5 days apart)
   const nseOpen = normalizeDateIso(nseItem?.issueStartDate);
-  const igOpen = normalizeDateIso(igItem?.openDate || igItem?.start_date);
+  const igOpen = normalizeDateIso(igItem?.open_date || igItem?.openDate || igItem?.start_date);
   const cgClose = normalizeDateIso(cgEntry?.closingDate);
   const nseClose = normalizeDateIso(nseItem?.issueEndDate);
   const openGap = daysBetweenIso(nseOpen, igOpen);
@@ -453,7 +478,7 @@ async function resolveVerifiedIpo(rawRequest, deps = {}) {
     return {
       ok: false,
       errorCode: 'IDENTITY_UNVERIFIED',
-      message: 'Could not verify exact IPO identity against NSE, Chittorgarh, or market records.',
+      message: `Could not verify "${companyName || symbolHint || ipoIdHint}" against NSE, Chittorgarh, or exchange IPO records.`,
     };
   }
 
@@ -466,14 +491,17 @@ async function resolveVerifiedIpo(rawRequest, deps = {}) {
   }
 
   // Deep fetch NSE ipo-detail and Chittorgarh fundamentals
-  const resolvedSymbol = nseItem?.symbol || symbolHint || igItem?.nse_symbol || null;
-  const resolvedSeries = nseItem?.series || (cgEntry?.isSme ? 'SM' : 'EQ');
-  const resolvedName = nseItem?.companyName || cgEntry?.companyName || igItem?.name || companyName;
+  const cgEntryId = extractCgId(cgEntry);
+  const cgEntryName = cgEntry?.name || cgEntry?.companyName || null;
+  const igItemName = igItem?.company_name || igItem?.name || null;
+  const resolvedSymbol = nseItem?.symbol || symbolHint || igItem?.nse_symbol || igItem?.symbol || null;
+  const resolvedSeries = nseItem?.series || ((cgEntry?.isSme || /sme/i.test(cgEntry?.category || cgEntry?.listingAt || igItem?.listing_exch || igItem?.segment || '')) ? 'SM' : 'EQ');
+  const resolvedName = nseItem?.companyName || cgEntryName || igItemName || companyName;
   const resolvedSegment = (
     String(nseItem?.series || '').toUpperCase() === 'SM' ||
     cgEntry?.isSme ||
     igItem?.isSme ||
-    /sme/i.test(String(nseItem?.category || igItem?.category || exchangeHint || ''))
+    /sme/i.test(String(nseItem?.category || cgEntry?.category || cgEntry?.listingAt || igItem?.segment || igItem?.listing_exch || igItem?.category || exchangeHint || ''))
   ) ? 'SME' : 'MAINBOARD';
 
   const [nseDetailRes, cgFundRes] = await Promise.allSettled([
@@ -491,9 +519,9 @@ async function resolveVerifiedIpo(rawRequest, deps = {}) {
 
   const officialIpoId = cgFund?.chittorgarhId
     ? `chittorgarh:${cgFund.chittorgarhId}`
-    : (cgEntry?.id ? `chittorgarh:${cgEntry.id}` : (resolvedSymbol ? `nse:${resolvedSymbol}` : `canon:${getCanonicalIpoKey(resolvedName)}`));
+    : (cgEntryId ? `chittorgarh:${cgEntryId}` : (resolvedSymbol ? `nse:${resolvedSymbol}` : `canon:${getCanonicalIpoKey(resolvedName)}`));
 
-  const cgSourceUrl = cgFund?.sourceUrl || (cgEntry ? `https://www.chittorgarh.com/ipo/${cgEntry.slug}/${cgEntry.id}/` : null);
+  const cgSourceUrl = cgFund?.sourceUrl || cgEntry?.url || (cgEntryId ? `https://www.chittorgarh.com/ipo/${cgEntry?.slug || 'ipo'}/${cgEntryId}/` : null);
   const nseSourceUrl = resolvedSymbol ? `https://www.nseindia.com/market-data/all-upcoming-issues-ipo` : null;
 
   // Segment-normalized status
@@ -516,9 +544,9 @@ async function resolveVerifiedIpo(rawRequest, deps = {}) {
   const issueDet = cgFund?.issueDetails || {};
   const struct = cgFund?.structure || cgFund?.issueStructure || {};
   const nsePrice = parsePriceBandNumbers(null, nseItem?.issuePrice);
-  const cgPrice = parsePriceBandNumbers(issueDet.priceBand || cgFund?.priceBand || cgEntry?.priceBand, igItem?.price_band);
-  const lowerVal = nsePrice.lower ?? cgPrice.lower ?? toFiniteNumber(igItem?.price_min);
-  const upperVal = nsePrice.upper ?? cgPrice.upper ?? toFiniteNumber(igItem?.price_max) ?? toFiniteNumber(igItem?.price);
+  const cgPrice = parsePriceBandNumbers(issueDet.priceBand || cgFund?.priceBand || cgEntry?.priceBand, igItem?.price_band || igItem?.issue_price);
+  const lowerVal = nsePrice.lower ?? cgPrice.lower ?? toFiniteNumber(igItem?.price_min) ?? parseFirstNumber(igItem?.issue_price);
+  const upperVal = nsePrice.upper ?? cgPrice.upper ?? toFiniteNumber(igItem?.price_max) ?? parseFirstNumber(igItem?.price) ?? parseFirstNumber(igItem?.issue_price);
   const priceSource = nsePrice.upper != null ? 'NSE Official Issue API' : (cgPrice.upper != null ? 'Chittorgarh RHP Summary' : 'Market Tracker');
   const priceStatus = nsePrice.upper != null ? 'exchange_verified' : (cgPrice.upper != null ? 'secondary_verified' : 'stale');
 
@@ -527,14 +555,15 @@ async function resolveVerifiedIpo(rawRequest, deps = {}) {
   const lotSizeVal = parseFirstNumber(nseDetail?.issueInfo?.dataList?.find?.(d => /bid lot/i.test(d.title))?.value)
     ?? parseFirstNumber(cgFund?.lotSize ?? cgEntry?.lotSize)
     ?? parseFirstNumber(igItem?.lot_size);
-  const minRetailAmtVal = (lotSizeVal && upperVal) ? lotSizeVal * upperVal : parseFirstNumber(cgFund?.minInvestment);
+  const minRetailAmtVal = (lotSizeVal && upperVal) ? lotSizeVal * upperVal : parseFirstNumber(cgFund?.minInvestment ?? igItem?.min_investment);
 
-  const issueSizeCrVal = parseFirstNumber(struct.totalCr ?? cgFund?.issueSizeCr ?? cgEntry?.issueSizeCr) ?? parseFirstNumber(igItem?.issue_size_cr);
-  const freshIssueCrVal = parseFirstNumber(struct.freshCr ?? struct.freshIssueCr ?? issueDet.freshRaw);
-  const ofsCrVal = parseFirstNumber(struct.ofsCr ?? issueDet.ofsRaw);
+  const issueSizeCrVal = parseFirstNumber(struct.totalCr ?? cgFund?.issueSizeCr ?? cgEntry?.totalCr ?? cgEntry?.issueSizeCr)
+    ?? parseFirstNumber(igItem?.issue_size_cr ?? igItem?.ipo_size);
+  const freshIssueCrVal = parseFirstNumber(struct.freshCr ?? struct.freshIssueCr ?? issueDet.freshRaw ?? cgEntry?.freshCr);
+  const ofsCrVal = parseFirstNumber(struct.ofsCr ?? issueDet.ofsRaw ?? cgEntry?.ofsCr);
 
-  let freshPctVal = toFiniteNumber(struct.freshPct);
-  let ofsPctVal = toFiniteNumber(struct.ofsPct);
+  let freshPctVal = toFiniteNumber(struct.freshPct ?? cgEntry?.freshPct);
+  let ofsPctVal = toFiniteNumber(struct.ofsPct ?? cgEntry?.ofsPct);
   if ((freshPctVal === null || ofsPctVal === null) && issueSizeCrVal && issueSizeCrVal > 0) {
     if (freshIssueCrVal !== null && ofsCrVal !== null) {
       freshPctVal = +((freshIssueCrVal / issueSizeCrVal) * 100).toFixed(1);
@@ -1301,23 +1330,24 @@ async function resolveVerifiedIpo(rawRequest, deps = {}) {
   };
 
   // Multi-source GMP observations
+  const gmpUpdatedRaw = igItem?.gmp_updated_on || igItem?.gmp_updated_at || null;
   const gmpObservations = [];
   if (igItem?.gmp !== null && igItem?.gmp !== undefined && Number.isFinite(Number(igItem.gmp))) {
     const srcLabel = Array.isArray(igItem.sources) && igItem.sources.length > 0 ? igItem.sources.join(' + ') : (igItem.source || 'InvestorGain / MainboardGMP');
     gmpObservations.push({
       source: srcLabel,
       value: Number(igItem.gmp),
-      updatedAt: igItem.gmp_updated_at || nowIso,
+      updatedAt: gmpUpdatedRaw || nowIso,
     });
   }
   if (igItem?.gmp_min !== null && igItem?.gmp_min !== undefined && igItem?.gmp_max !== null && igItem?.gmp_max !== undefined && igItem.gmp_min !== igItem.gmp_max) {
     gmpObservations.push({
       source: 'Secondary Grey Market Range',
       value: Number(igItem.gmp_max),
-      updatedAt: igItem.gmp_updated_at || nowIso,
+      updatedAt: gmpUpdatedRaw || nowIso,
     });
   }
-  const currentGmpVal = igItem?.gmp !== undefined && igItem?.gmp !== null ? Number(igItem.gmp) : null;
+  const currentGmpVal = igItem?.gmp !== undefined && igItem?.gmp !== null && Number.isFinite(Number(igItem.gmp)) ? Number(igItem.gmp) : null;
   const gmpPctVal = (currentGmpVal !== null && upperVal && upperVal > 0) ? +((currentGmpVal / upperVal) * 100).toFixed(2) : null;
   const obsValues = gmpObservations.map(o => o.value).filter(v => Number.isFinite(v));
   const obsMin = igItem?.gmp_min !== undefined && igItem?.gmp_min !== null ? Number(igItem.gmp_min) : (obsValues.length ? Math.min(...obsValues) : null);
@@ -1332,7 +1362,7 @@ async function resolveVerifiedIpo(rawRequest, deps = {}) {
     auditStatus: 'Unofficial',
     sourceName: gmpObservations[0]?.source || 'Grey Market Tracker (Unofficial)',
     sourceUrl: null,
-    extractedAt: igItem?.gmp_updated_at || nowIso,
+    extractedAt: gmpUpdatedRaw || nowIso,
     verificationStatus: currentGmpVal != null ? 'secondary_verified' : 'missing',
   }));
 
@@ -1343,7 +1373,7 @@ async function resolveVerifiedIpo(rawRequest, deps = {}) {
     unit: 'Percent',
     auditStatus: 'Unofficial',
     sourceName: 'Derived from Current GMP / Upper Price',
-    extractedAt: igItem?.gmp_updated_at || nowIso,
+    extractedAt: gmpUpdatedRaw || nowIso,
     verificationStatus: gmpPctVal != null ? 'derived' : 'missing',
   }));
 
@@ -1353,17 +1383,29 @@ async function resolveVerifiedIpo(rawRequest, deps = {}) {
   const missingDisclosures = [];
   let failedChecksCount = 0;
 
-  // REC_01_ISSUE_SPLIT
+  // REC_01_ISSUE_SPLIT (Accounts for mandatory SME Market Maker firm reservation when Fresh+OFS represent Net Public Offer)
   if (issueSizeCrVal && issueSizeCrVal > 0 && freshIssueCrVal !== null && ofsCrVal !== null) {
-    const diffRatio = Math.abs((freshIssueCrVal + ofsCrVal) - issueSizeCrVal) / issueSizeCrVal;
-    if (diffRatio > 0.03) {
+    const mmRawMatch = String(issueDet.marketMaker || '').match(/₹\s*([\d.]+)\s*Cr/i);
+    const mmResRow = reservations.find(r => /market\s*maker/i.test(r.category || ''));
+    const mmCr = mmRawMatch
+      ? parseFirstNumber(mmRawMatch[1])
+      : ((mmResRow?.shares && upperVal) ? +((mmResRow.shares * upperVal) / 1e7).toFixed(2) : 0);
+
+    const netSum = freshIssueCrVal + ofsCrVal;
+    const sumWithMm = netSum + (mmCr || 0);
+    const diffRatioRaw = Math.abs(netSum - issueSizeCrVal) / issueSizeCrVal;
+    const diffRatioWithMm = Math.abs(sumWithMm - issueSizeCrVal) / issueSizeCrVal;
+    const bestDiffRatio = Math.min(diffRatioRaw, diffRatioWithMm);
+    const recThreshold = resolvedSegment === 'SME' ? 0.065 : 0.03;
+
+    if (bestDiffRatio > recThreshold) {
       failedChecksCount++;
       conflicts.push({
         field: 'REC_01_ISSUE_SPLIT',
         sourceA: 'Total Issue Size',
         valueA: issueSizeCrVal,
-        sourceB: 'Fresh + OFS Sum',
-        valueB: +(freshIssueCrVal + ofsCrVal).toFixed(2),
+        sourceB: 'Fresh + OFS (+ Market Maker)',
+        valueB: +sumWithMm.toFixed(2),
         severity: 'critical',
       });
     } else {

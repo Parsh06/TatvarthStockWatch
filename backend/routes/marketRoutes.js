@@ -120,9 +120,12 @@ module.exports = function marketRoutes(verifyToken) {
         });
       }
 
+      console.log(`[IPO AI Analyze] Incoming request uid=${uid} company="${companyName || ''}" symbol="${symbol || ''}" objective="${objective || 'balanced'}"`);
+
       // Atomic daily AI quota reservation (no quota spent if identity check fails or hard gate triggers)
       reservation = await reserveAiQuota(uid);
       if (!reservation.allowed) {
+        console.warn(`[IPO AI Analyze] Quota limit reached uid=${uid} (${reservation.usedToday}/${reservation.maxAllowed})`);
         return res.status(403).json({
           success: false,
           error: `Daily AI analysis quota reached (${reservation.usedToday}/${reservation.maxAllowed} used today on ${String(reservation.plan || 'basic').toUpperCase()} plan). Upgrade to Pro or Premium for unlimited real-time AI research reports.`,
@@ -146,6 +149,8 @@ module.exports = function marketRoutes(verifyToken) {
       if (result.quotaShouldRefund && reservation.reserved) {
         await refundAiQuota(uid).catch(() => {});
       }
+
+      console.log(`[IPO AI Analyze] Completed company="${companyName || ''}" status=${result.statusCode} model=${result.payload?.meta?.modelVersion || 'none'} err=${result.payload?.error || 'none'} latency=${result.payload?.meta?.latencyMs || 0}ms`);
 
       res.setHeader('Cache-Control', 'private, no-cache, no-store, must-revalidate');
       return res.status(result.statusCode || 200).json(result.payload);
