@@ -5,6 +5,7 @@ const router = express.Router();
 
 const { getOrFetchSpurt } = require('../lib/spurtStore');
 const { fetchIpoGmpData } = require('../services/ipoService');
+const { fetchIpoFundamentals } = require('../lib/chittorgarhScraper');
 const { getLatestOfs, fetchOfsList, fetchOfsDetail } = require('../lib/ofsScraper');
 const { getLatestFiiDiiData } = require('../services/fiiDiiService');
 
@@ -73,6 +74,31 @@ module.exports = function marketRoutes(verifyToken) {
     } catch (err) {
       console.error('Failed to fetch IPO GMP data:', err.message);
       res.status(500).json({ error: 'Failed to fetch IPO GMP data', details: err.message });
+    }
+  });
+
+  // GET /api/market/ipo-details
+  // Fetches curated fundamental details, financials, KPIs, objects of issue & peers from Chittorgarh
+  router.get('/ipo-details', verifyToken, async (req, res) => {
+    try {
+      const name = String(req.query.name || '').trim();
+      const status = String(req.query.status || '').trim();
+      const force = req.query.force === 'true' || req.query.refresh === 'true';
+
+      if (!name) {
+        return res.status(400).json({ success: false, error: 'Missing required IPO name parameter' });
+      }
+
+      const result = await fetchIpoFundamentals(name, { force, status });
+      if (force) {
+        res.setHeader('Cache-Control', 'private, no-cache, no-store, must-revalidate');
+      } else {
+        res.setHeader('Cache-Control', 'public, max-age=900, stale-while-revalidate=1800');
+      }
+      res.json(result);
+    } catch (err) {
+      console.warn('[IPO Details Route] Graceful fallback:', err.message);
+      res.json({ success: false, fundamentals: null, error: err.message });
     }
   });
 

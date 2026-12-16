@@ -4,6 +4,7 @@ const axios = require('axios');
 const { getISTDateString, parseToISTDateString } = require('../lib/time/istTime');
 const { getCanonicalIpoKey, computeIpoFingerprint, computeNameSimilarity } = require('../lib/ipoUtils');
 const { isValidListingDate } = require('../lib/ipoAllotmentMath');
+const { getChittorgarhDirectory } = require('../lib/chittorgarhScraper');
 
 // ── Module-level dedup constants ───────────────────────────────────────────────
 // Sørensen-Dice token-set similarity threshold for IPO name matching.
@@ -448,6 +449,28 @@ async function fetchIpoGmpData(page = 1, search = '') {
     const gmpB = parseFloat(b.gmp) || 0;
     return gmpB - gmpA;
   });
+
+  // Non-blocking enrichment with Fresh % / OFS % & PNG Logo from cached Chittorgarh directory (capped at 1.5s)
+  try {
+    const dir = await Promise.race([
+      getChittorgarhDirectory().catch(() => null),
+      new Promise(resolve => setTimeout(() => resolve(null), 1500)),
+    ]);
+    if (dir && dir.byKey && dir.byKey.size > 0) {
+      finalData.data = finalData.data.map(ipo => {
+        const cKey = getCanonicalIpoKey(ipo.company_name);
+        const match = dir.byKey.get(cKey);
+        if (!match) return ipo;
+        return {
+          ...ipo,
+          fresh_pct: match.freshPct != null ? match.freshPct : ipo.fresh_pct ?? null,
+          ofs_pct: match.ofsPct != null ? match.ofsPct : ipo.ofs_pct ?? null,
+          company_logo: ipo.company_logo || match.logoUrl || null,
+          chittorgarh_url: match.url || null,
+        };
+      });
+    }
+  } catch {}
 
   finalData.sourcesStatus = sourcesStatus;
   _ipoGmpCache.set(cacheKey, { data: finalData, expiresAt: Date.now() + IPO_GMP_CACHE_TTL_MS });

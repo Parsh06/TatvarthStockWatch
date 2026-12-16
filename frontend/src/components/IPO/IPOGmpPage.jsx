@@ -899,6 +899,21 @@ export default function IPOGmpPage() {
                                 {segment}
                               </span>
                               <span className="text-xs text-textMuted font-medium">{m.listing_exch}</span>
+                              {typeof m.fresh_pct === 'number' && (
+                                <span
+                                  className={clsx(
+                                    "text-[9px] font-bold px-1.5 py-0.5 rounded border",
+                                    m.fresh_pct >= 95
+                                      ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/25"
+                                      : m.ofs_pct >= 65
+                                        ? "bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/25"
+                                        : "bg-slate-500/10 text-textMuted border-border"
+                                  )}
+                                  title={`Issue Structure: ${m.fresh_pct.toFixed(0)}% Fresh Capital / ${(m.ofs_pct ?? Math.max(0, 100 - m.fresh_pct)).toFixed(0)}% OFS`}
+                                >
+                                  {m.fresh_pct >= 95 ? '100% Fresh' : `${m.fresh_pct.toFixed(0)}% Fresh`}
+                                </span>
+                              )}
                               {m.fire_rating > 0 && (
                                 <div className="flex gap-0.5">
                                   {Array(m.fire_rating).fill('🔥').map((emoji, fIdx) => (

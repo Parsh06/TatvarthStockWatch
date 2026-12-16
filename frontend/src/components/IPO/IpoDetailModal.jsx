@@ -25,11 +25,19 @@ import {
   Award,
   Zap,
   CheckCircle2,
-  AlertCircle
+  AlertCircle,
+  BarChart3,
+  Building2,
+  ExternalLink,
+  Briefcase,
+  Scale,
+  AlertTriangle,
+  FileText
 } from 'lucide-react';
 import clsx from 'clsx';
 import toast from 'react-hot-toast';
 import { Link } from 'react-router-dom';
+import { apiClient } from '../../services/apiClient';
 import { computeLotApplications, computeAllotmentOdds, isValidListingDate } from '../../utils/ipoAllotmentMath';
 
 export default function IpoDetailModal({ ipo, onClose }) {
@@ -37,6 +45,44 @@ export default function IpoDetailModal({ ipo, onClose }) {
   const [selectedLots, setSelectedLots] = useState(1);
   const [activeTool, setActiveTool] = useState('calc'); // 'calc' | 'odds'
   const [familyPans, setFamilyPans] = useState(1); // 1 to 25
+  const [activeTab, setActiveTab] = useState('overview'); // 'overview' | 'fundamentals' | 'peers'
+  const [fundamentals, setFundamentals] = useState(null);
+  const [detailsLoading, setDetailsLoading] = useState(false);
+
+  // Lazy-fetch Chittorgarh fundamental details whenever modal opens for an IPO
+  useEffect(() => {
+    if (!ipo?.company_name) {
+      setFundamentals(null);
+      return;
+    }
+
+    setActiveTab('overview');
+    setFundamentals(null);
+    setDetailsLoading(true);
+    const controller = new AbortController();
+
+    (async () => {
+      try {
+        const res = await apiClient(
+          `/api/market/ipo-details?name=${encodeURIComponent(ipo.company_name)}&status=${encodeURIComponent(ipo.tab_status || '')}`,
+          { signal: controller.signal }
+        );
+        if (!controller.signal.aborted && res?.success && res.fundamentals) {
+          setFundamentals(res.fundamentals);
+        }
+      } catch (err) {
+        if (err.name !== 'AbortError') {
+          console.warn('[IpoDetailModal] Fundamentals fetch note:', err.message);
+        }
+      } finally {
+        if (!controller.signal.aborted) {
+          setDetailsLoading(false);
+        }
+      }
+    })();
+
+    return () => controller.abort();
+  }, [ipo?.company_name, ipo?.tab_status]);
 
   // Lock body scroll while modal is open
   useEffect(() => {
@@ -147,6 +193,16 @@ export default function IpoDetailModal({ ipo, onClose }) {
           ` • With ${familyPans} Family PANs: ~${allotmentOdds.retail.probabilityFamily.toFixed(1)}% Combined Retail Chance (+${allotmentOdds.retail.oddsBoost}x Boost!)`
         ] : [])
       ] : []),
+      ...(fundamentals ? [
+        `━━━━━━━━━━━━━━━━━━━━━━━━━━━`,
+        `🏛️ Fundamental Snapshot:`,
+        fundamentals.issueDetails?.marketCapUpper ? ` • Market Cap (Upper): ${fundamentals.issueDetails.marketCapUpper}` : null,
+        typeof fundamentals.structure?.freshPct === 'number'
+          ? ` • Issue Split: ${fundamentals.structure.freshPct.toFixed(0)}% Fresh / ${(fundamentals.structure.ofsPct ?? Math.max(0, 100 - fundamentals.structure.freshPct)).toFixed(0)}% OFS`
+          : null,
+        fundamentals.kpis?.highlights?.roe != null ? ` • ROE: ${fundamentals.kpis.highlights.roe}% | Debt/Eq: ${fundamentals.kpis.highlights.debtToEquity ?? '-'}` : null,
+        fundamentals.verdict?.label ? ` • Health: ${fundamentals.verdict.label}` : null,
+      ].filter(Boolean) : []),
       `━━━━━━━━━━━━━━━━━━━━━━━━━━━`,
       `📅 6-Stage Timeline:`,
       ` • 1. Issue Opens: ${ipo.open_date || '-'}`,
@@ -242,6 +298,19 @@ export default function IpoDetailModal({ ipo, onClose }) {
                     <span>Issue: <strong className="text-textPrimary font-semibold">{ipo.ipo_size}</strong></span>
                   )}
 
+                  {(fundamentals?.structure?.freshPct != null || typeof ipo.fresh_pct === 'number') && (
+                    <span className={clsx(
+                      "text-[10px] font-bold px-2 py-0.5 rounded-md border",
+                      (fundamentals?.structure?.freshPct ?? ipo.fresh_pct) >= 95
+                        ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/25"
+                        : "bg-slate-100 dark:bg-white/5 text-textPrimary border-border/60"
+                    )}>
+                      {(fundamentals?.structure?.freshPct ?? ipo.fresh_pct) >= 95
+                        ? '100% Fresh Issue'
+                        : `${(fundamentals?.structure?.freshPct ?? ipo.fresh_pct).toFixed(0)}% Fresh`}
+                    </span>
+                  )}
+
                   {ipo.fire_rating > 0 && (
                     <span className="flex items-center gap-0.5 text-amber-400">
                       {Array(ipo.fire_rating).fill('🔥').map((emoji, fIdx) => (
@@ -262,8 +331,74 @@ export default function IpoDetailModal({ ipo, onClose }) {
             </button>
           </div>
 
+          {/* Sticky Modal Navigation Tabs */}
+          <div className="px-5 sm:px-6 py-2.5 bg-slate-50/90 dark:bg-black/25 border-b border-border/60 flex items-center gap-1.5 overflow-x-auto scrollbar-hide flex-shrink-0">
+            <button
+              type="button"
+              onClick={() => setActiveTab('overview')}
+              className={clsx(
+                "px-3.5 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap transition-all flex items-center gap-1.5",
+                activeTab === 'overview'
+                  ? "bg-primary text-white shadow-sm"
+                  : "text-textMuted hover:text-textPrimary hover:bg-slate-200/60 dark:hover:bg-white/5"
+              )}
+            >
+              <Activity className="w-3.5 h-3.5" />
+              <span>Overview & Bidding</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab('fundamentals')}
+              className={clsx(
+                "px-3.5 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap transition-all flex items-center gap-1.5",
+                activeTab === 'fundamentals'
+                  ? "bg-primary text-white shadow-sm"
+                  : "text-textMuted hover:text-textPrimary hover:bg-slate-200/60 dark:hover:bg-white/5"
+              )}
+            >
+              <BarChart3 className="w-3.5 h-3.5" />
+              <span>Fundamentals & Financials</span>
+              {detailsLoading && !fundamentals && (
+                <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse" />
+              )}
+              {fundamentals?.verdict?.tone === 'positive' && (
+                <span className={clsx(
+                  "text-[9px] px-1.5 py-0.2 rounded-full font-extrabold",
+                  activeTab === 'fundamentals' ? "bg-white/20 text-white" : "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"
+                )}>
+                  Strong
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab('peers')}
+              className={clsx(
+                "px-3.5 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap transition-all flex items-center gap-1.5",
+                activeTab === 'peers'
+                  ? "bg-primary text-white shadow-sm"
+                  : "text-textMuted hover:text-textPrimary hover:bg-slate-200/60 dark:hover:bg-white/5"
+              )}
+            >
+              <Building2 className="w-3.5 h-3.5" />
+              <span>Peers & Quota</span>
+              {fundamentals?.peers?.length > 0 && (
+                <span className={clsx(
+                  "text-[10px] px-1.5 py-0.2 rounded-full font-mono",
+                  activeTab === 'peers' ? "bg-white/20 text-white" : "bg-slate-200/80 dark:bg-white/10 text-textMuted"
+                )}>
+                  {fundamentals.peers.length}
+                </span>
+              )}
+            </button>
+          </div>
+
           {/* Smooth Scrollable Body */}
           <div className="p-5 sm:p-6 space-y-5 overflow-y-auto scrollbar-thin">
+            {activeTab === 'overview' && (
+              <>
             {/* Key Pricing & Valuation 4-Card Hero Grid */}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
               {/* Issue Price */}
@@ -272,7 +407,11 @@ export default function IpoDetailModal({ ipo, onClose }) {
                 <p className="text-base sm:text-lg font-bold text-textPrimary tabular-nums font-mono">
                   {issuePrice > 0 ? `₹${ipo.issue_price}` : 'NA'}
                 </p>
-                <span className="text-[11px] text-textMuted block mt-0.5">Price Band</span>
+                <span className="text-[11px] text-textMuted block mt-0.5 truncate" title={fundamentals?.issueDetails?.priceBand || 'Price Band'}>
+                  {fundamentals?.issueDetails?.priceBand && fundamentals.issueDetails.priceBand !== 'To be declared'
+                    ? fundamentals.issueDetails.priceBand
+                    : 'Price Band'}
+                </span>
               </div>
 
               {/* Lot Size & Min Capital */}
@@ -1015,7 +1154,20 @@ export default function IpoDetailModal({ ipo, onClose }) {
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
               <div className="bg-surface border border-border/70 rounded-xl p-2.5 space-y-0.5">
                 <span className="text-textMuted text-[10px] block">P/E Ratio</span>
-                <p className="font-bold text-textPrimary text-sm font-mono">{ipo.pe_ratio || '-'}</p>
+                <p className="font-bold text-textPrimary text-sm font-mono">
+                  {fundamentals?.valuation?.postIpo?.pe && fundamentals.valuation.postIpo.pe !== '-'
+                    ? `${fundamentals.valuation.postIpo.pe}x`
+                    : (ipo.pe_ratio || '-')}
+                </p>
+              </div>
+
+              <div className="bg-surface border border-border/70 rounded-xl p-2.5 space-y-0.5">
+                <span className="text-textMuted text-[10px] block">Market Cap (Upper)</span>
+                <p className="font-bold text-textPrimary text-sm font-mono">
+                  {fundamentals?.issueDetails?.marketCapUpper && fundamentals.issueDetails.marketCapUpper !== 'To be declared'
+                    ? fundamentals.issueDetails.marketCapUpper
+                    : (ipo.ipo_size || '-')}
+                </p>
               </div>
 
               <div className="bg-surface border border-border/70 rounded-xl p-2.5 space-y-0.5">
@@ -1024,15 +1176,573 @@ export default function IpoDetailModal({ ipo, onClose }) {
               </div>
 
               <div className="bg-surface border border-border/70 rounded-xl p-2.5 space-y-0.5">
-                <span className="text-textMuted text-[10px] block">Segment</span>
-                <p className="font-bold text-textPrimary text-sm">{ipo.segment || 'Mainboard'}</p>
-              </div>
-
-              <div className="bg-surface border border-border/70 rounded-xl p-2.5 space-y-0.5">
-                <span className="text-textMuted text-[10px] block">Listing Exchange</span>
-                <p className="font-bold text-textPrimary text-sm">{ipo.listing_exch || '-'}</p>
+                <span className="text-textMuted text-[10px] block">
+                  {fundamentals?.registrar?.name ? 'Registrar' : 'Listing Exchange'}
+                </span>
+                {fundamentals?.registrar?.website ? (
+                  <a
+                    href={fundamentals.registrar.website}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="font-bold text-primary hover:underline text-xs inline-flex items-center gap-1 truncate max-w-full"
+                    title={fundamentals.registrar.name}
+                  >
+                    <span className="truncate">{fundamentals.registrar.name}</span>
+                    <ExternalLink className="w-3 h-3 flex-shrink-0" />
+                  </a>
+                ) : (
+                  <p className="font-bold text-textPrimary text-sm">{ipo.listing_exch || '-'}</p>
+                )}
               </div>
             </div>
+
+            {/* Quick CTA to Fundamental Analysis Tab */}
+            {fundamentals && (
+              <div className="bg-primary/5 border border-primary/20 rounded-2xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+                <div className="flex items-center gap-2 text-textPrimary">
+                  <BarChart3 className="w-4 h-4 text-primary flex-shrink-0" />
+                  <span>
+                    <strong>{fundamentals.verdict?.label}</strong>
+                    {fundamentals.kpis?.highlights?.roe != null && ` • ROE ${fundamentals.kpis.highlights.roe}%`}
+                    {fundamentals.financials?.fullYearGrowth?.[0]?.patGrowthPct != null &&
+                      ` • PAT ${fundamentals.financials.fullYearGrowth[0].patGrowthPct >= 0 ? '+' : ''}${fundamentals.financials.fullYearGrowth[0].patGrowthPct.toFixed(0)}% YoY`}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('fundamentals')}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-primary text-white text-xs font-semibold hover:bg-primary/90 transition-colors self-start sm:self-auto"
+                >
+                  View Financials & Valuation <ChevronRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
+              </>
+            )}
+
+            {/* ── TAB 2: FUNDAMENTALS & FINANCIALS ── */}
+            {activeTab === 'fundamentals' && (
+              <div className="space-y-5">
+                {detailsLoading && !fundamentals ? (
+                  <div className="space-y-4 animate-pulse">
+                    <div className="h-24 bg-slate-200 dark:bg-white/5 rounded-2xl" />
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                      {[1, 2, 3, 4].map(i => (
+                        <div key={i} className="h-16 bg-slate-200 dark:bg-white/5 rounded-xl" />
+                      ))}
+                    </div>
+                    <div className="h-44 bg-slate-200 dark:bg-white/5 rounded-2xl" />
+                  </div>
+                ) : !fundamentals ? (
+                  <div className="bg-slate-50 dark:bg-white/[0.02] border border-border rounded-2xl p-8 text-center">
+                    <FileText className="w-8 h-8 text-textMuted mx-auto mb-2 opacity-50" />
+                    <p className="text-sm font-semibold text-textPrimary">Detailed Fundamentals Not Yet Published</p>
+                    <p className="text-xs text-textMuted mt-1">
+                      RHP financials, peer valuations, and objects of issue will appear automatically once filed with exchanges.
+                    </p>
+                  </div>
+                ) : (
+                  <>
+                    {/* 1. Automated Fundamental Health Verdict */}
+                    {fundamentals.verdict && (
+                      <div className={clsx(
+                        "rounded-2xl p-4 border space-y-3",
+                        fundamentals.verdict.tone === 'positive'
+                          ? "bg-emerald-500/10 border-emerald-500/25"
+                          : fundamentals.verdict.tone === 'caution'
+                            ? "bg-red-500/10 border-red-500/25"
+                            : "bg-slate-50 dark:bg-white/[0.03] border-border/80"
+                      )}>
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <Sparkles className={clsx(
+                              "w-4 h-4",
+                              fundamentals.verdict.tone === 'positive' ? "text-emerald-500" :
+                              fundamentals.verdict.tone === 'caution' ? "text-red-500" : "text-primary"
+                            )} />
+                            <h3 className="text-sm font-bold text-textPrimary">{fundamentals.verdict.label}</h3>
+                          </div>
+                          {fundamentals.sourceUrl && (
+                            <a
+                              href={fundamentals.sourceUrl}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="text-[11px] font-semibold text-primary hover:underline inline-flex items-center gap-1"
+                            >
+                              DRHP / Source <ExternalLink className="w-3 h-3" />
+                            </a>
+                          )}
+                        </div>
+
+                        {fundamentals.verdict.greenFlags?.length > 0 && (
+                          <div className="space-y-1">
+                            {fundamentals.verdict.greenFlags.map((flag, idx) => (
+                              <div key={idx} className="flex items-start gap-2 text-xs text-textPrimary">
+                                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 mt-0.5 flex-shrink-0" />
+                                <span>{flag}</span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+
+                        {fundamentals.verdict.watchFlags?.length > 0 && (
+                          <div className="space-y-1 pt-1 border-t border-border/40">
+                            {fundamentals.verdict.watchFlags.map((flag, idx) => (
+                              <div key={idx} className="flex items-start gap-2 text-xs text-textPrimary">
+                                <AlertTriangle className="w-3.5 h-3.5 text-amber-500 mt-0.5 flex-shrink-0" />
+                                <span>{flag}</span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {/* 2. Key Valuation & Efficiency Metrics (Pre vs Post + KPIs) */}
+                    <div className="bg-slate-50/70 dark:bg-white/[0.02] border border-border/80 rounded-2xl p-4 space-y-3">
+                      <div className="flex items-center justify-between pb-2 border-b border-border/50">
+                        <div className="flex items-center gap-2">
+                          <Scale className="w-4 h-4 text-primary" />
+                          <h3 className="text-xs font-bold uppercase tracking-wider text-textPrimary">
+                            Valuation & Key Efficiency Ratios
+                          </h3>
+                        </div>
+                        {fundamentals.issueDetails?.faceValue && (
+                          <span className="text-[11px] text-textMuted">FV: <strong className="text-textPrimary">{fundamentals.issueDetails.faceValue}</strong></span>
+                        )}
+                      </div>
+
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
+                        <div className="bg-surface border border-border/60 rounded-xl p-2.5">
+                          <span className="text-[10px] text-textMuted block">P/E (Pre → Post)</span>
+                          <p className="font-bold font-mono text-textPrimary text-sm mt-0.5">
+                            {fundamentals.valuation?.preIpo?.pe || '-'} → {fundamentals.valuation?.postIpo?.pe || '-'}x
+                          </p>
+                        </div>
+                        <div className="bg-surface border border-border/60 rounded-xl p-2.5">
+                          <span className="text-[10px] text-textMuted block">EPS (Pre → Post)</span>
+                          <p className="font-bold font-mono text-textPrimary text-sm mt-0.5">
+                            ₹{fundamentals.valuation?.preIpo?.eps || '-'} → ₹{fundamentals.valuation?.postIpo?.eps || '-'}
+                          </p>
+                        </div>
+                        <div className="bg-surface border border-border/60 rounded-xl p-2.5">
+                          <span className="text-[10px] text-textMuted block">ROE / RoNW</span>
+                          <p className={clsx(
+                            "font-bold font-mono text-sm mt-0.5",
+                            (fundamentals.kpis?.highlights?.roe ?? 0) >= 15 ? "text-emerald-600 dark:text-emerald-400" : "text-textPrimary"
+                          )}>
+                            {fundamentals.kpis?.highlights?.roe != null ? `${fundamentals.kpis.highlights.roe}%` : '-'}
+                          </p>
+                        </div>
+                        <div className="bg-surface border border-border/60 rounded-xl p-2.5">
+                          <span className="text-[10px] text-textMuted block">Debt / Equity</span>
+                          <p className={clsx(
+                            "font-bold font-mono text-sm mt-0.5",
+                            (fundamentals.kpis?.highlights?.debtToEquity ?? 0) > 1.2 ? "text-amber-500" : "text-emerald-600 dark:text-emerald-400"
+                          )}>
+                            {fundamentals.kpis?.highlights?.debtToEquity != null ? `${fundamentals.kpis.highlights.debtToEquity}x` : '-'}
+                          </p>
+                        </div>
+                        <div className="bg-surface border border-border/60 rounded-xl p-2.5">
+                          <span className="text-[10px] text-textMuted block">EBITDA Margin</span>
+                          <p className="font-bold font-mono text-textPrimary text-sm mt-0.5">
+                            {fundamentals.kpis?.highlights?.ebitdaMargin != null ? `${fundamentals.kpis.highlights.ebitdaMargin}%` : '-'}
+                          </p>
+                        </div>
+                        <div className="bg-surface border border-border/60 rounded-xl p-2.5">
+                          <span className="text-[10px] text-textMuted block">PAT Margin</span>
+                          <p className="font-bold font-mono text-textPrimary text-sm mt-0.5">
+                            {fundamentals.kpis?.highlights?.patMargin != null ? `${fundamentals.kpis.highlights.patMargin}%` : '-'}
+                          </p>
+                        </div>
+                        <div className="bg-surface border border-border/60 rounded-xl p-2.5">
+                          <span className="text-[10px] text-textMuted block">NAV / P/B</span>
+                          <p className="font-bold font-mono text-textPrimary text-sm mt-0.5">
+                            {fundamentals.kpis?.highlights?.nav != null ? `₹${fundamentals.kpis.highlights.nav}` : '-'}
+                            {fundamentals.kpis?.highlights?.pb != null ? ` (${fundamentals.kpis.highlights.pb}x)` : ''}
+                          </p>
+                        </div>
+                        <div className="bg-surface border border-border/60 rounded-xl p-2.5">
+                          <span className="text-[10px] text-textMuted block">Market Cap</span>
+                          <p className="font-bold font-mono text-textPrimary text-sm mt-0.5 truncate" title={fundamentals.issueDetails?.marketCapUpper}>
+                            {fundamentals.issueDetails?.marketCapUpper || '-'}
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* 3. Issue Structure (Fresh vs OFS) & Shareholding */}
+                    {(typeof fundamentals.structure?.freshPct === 'number' || fundamentals.shareholding) && (
+                      <div className="bg-slate-50/70 dark:bg-white/[0.02] border border-border/80 rounded-2xl p-4 space-y-3">
+                        <div className="flex items-center justify-between pb-2 border-b border-border/50">
+                          <div className="flex items-center gap-2">
+                            <Briefcase className="w-4 h-4 text-primary" />
+                            <h3 className="text-xs font-bold uppercase tracking-wider text-textPrimary">
+                              Issue Structure & Promoter Skin-in-the-Game
+                            </h3>
+                          </div>
+                          {fundamentals.issueDetails?.saleType && (
+                            <span className="text-[11px] font-semibold text-textMuted">{fundamentals.issueDetails.saleType}</span>
+                          )}
+                        </div>
+
+                        {typeof fundamentals.structure?.freshPct === 'number' && (
+                          <div className="space-y-1.5">
+                            <div className="flex justify-between text-xs font-semibold">
+                              <span className="text-emerald-600 dark:text-emerald-400">
+                                Fresh Issue: {fundamentals.structure.freshPct.toFixed(1)}%
+                                {fundamentals.structure.freshCr ? ` (₹${fundamentals.structure.freshCr} Cr)` : ''}
+                              </span>
+                              <span className="text-amber-600 dark:text-amber-400">
+                                OFS: {(fundamentals.structure.ofsPct ?? Math.max(0, 100 - fundamentals.structure.freshPct)).toFixed(1)}%
+                                {fundamentals.structure.ofsCr ? ` (₹${fundamentals.structure.ofsCr} Cr)` : ''}
+                              </span>
+                            </div>
+                            <div className="h-2.5 w-full rounded-full overflow-hidden bg-amber-500/30 flex">
+                              <div
+                                className="bg-emerald-500 h-full transition-all"
+                                style={{ width: `${Math.min(100, Math.max(0, fundamentals.structure.freshPct))}%` }}
+                              />
+                            </div>
+                          </div>
+                        )}
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs pt-1">
+                          {fundamentals.shareholding && (
+                            <div className="bg-surface border border-border/60 rounded-xl p-2.5">
+                              <span className="text-[10px] text-textMuted block">Promoter Holding (Pre → Post IPO)</span>
+                              <p className="font-bold font-mono text-textPrimary text-sm mt-0.5">
+                                {fundamentals.shareholding.promoterPre} → {fundamentals.shareholding.promoterPost}
+                              </p>
+                            </div>
+                          )}
+                          {fundamentals.about?.promoters && (
+                            <div className="bg-surface border border-border/60 rounded-xl p-2.5">
+                              <span className="text-[10px] text-textMuted block">Promoters</span>
+                              <p className="font-medium text-textPrimary text-xs mt-0.5 line-clamp-2" title={fundamentals.about.promoters}>
+                                {fundamentals.about.promoters}
+                              </p>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* 4. Company Financials (Restated, ₹ Cr) */}
+                    {fundamentals.financials?.rows?.length > 0 && (
+                      <div className="bg-slate-50/70 dark:bg-white/[0.02] border border-border/80 rounded-2xl p-4 space-y-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-border/50">
+                          <div className="flex items-center gap-2">
+                            <BarChart3 className="w-4 h-4 text-primary" />
+                            <h3 className="text-xs font-bold uppercase tracking-wider text-textPrimary">
+                              Restated Financials (₹ Crore)
+                            </h3>
+                          </div>
+                          {fundamentals.financials.fullYearGrowth?.[0] && (
+                            <div className="flex items-center gap-2 text-[11px] font-semibold">
+                              {fundamentals.financials.fullYearGrowth[0].revenueGrowthPct != null && (
+                                <span className={clsx(
+                                  "px-2 py-0.5 rounded-full border",
+                                  fundamentals.financials.fullYearGrowth[0].revenueGrowthPct >= 0
+                                    ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20"
+                                    : "bg-red-500/10 text-red-500 border-red-500/20"
+                                )}>
+                                  Rev {fundamentals.financials.fullYearGrowth[0].revenueGrowthPct >= 0 ? '+' : ''}
+                                  {fundamentals.financials.fullYearGrowth[0].revenueGrowthPct.toFixed(1)}% YoY
+                                </span>
+                              )}
+                              {fundamentals.financials.fullYearGrowth[0].patGrowthPct != null && (
+                                <span className={clsx(
+                                  "px-2 py-0.5 rounded-full border",
+                                  fundamentals.financials.fullYearGrowth[0].patGrowthPct >= 0
+                                    ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20"
+                                    : "bg-red-500/10 text-red-500 border-red-500/20"
+                                )}>
+                                  PAT {fundamentals.financials.fullYearGrowth[0].patGrowthPct >= 0 ? '+' : ''}
+                                  {fundamentals.financials.fullYearGrowth[0].patGrowthPct.toFixed(1)}% YoY
+                                </span>
+                              )}
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="overflow-x-auto -mx-1 sm:mx-0">
+                          <table className="w-full text-left text-xs whitespace-nowrap">
+                            <thead>
+                              <tr className="border-b border-border/60 text-[10px] uppercase tracking-wider text-textMuted font-semibold">
+                                <th className="pb-2 pl-2">Metric (₹ Cr)</th>
+                                {fundamentals.financials.periods.map((p, idx) => (
+                                  <th key={idx} className="pb-2 px-2 text-right">{p}</th>
+                                ))}
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-border/40 font-mono">
+                              {fundamentals.financials.rows.map((row, rIdx) => (
+                                <tr key={rIdx} className="hover:bg-slate-100/60 dark:hover:bg-white/[0.02]">
+                                  <td className="py-2 pl-2 font-sans font-semibold text-textPrimary">{row.metric}</td>
+                                  {row.values.map((val, cIdx) => (
+                                    <td key={cIdx} className="py-2 px-2 text-right text-textSecondary font-medium">
+                                      {val || '-'}
+                                    </td>
+                                  ))}
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* 5. Objects of the Issue */}
+                    {fundamentals.objectsOfIssue?.length > 0 && (
+                      <div className="bg-slate-50/70 dark:bg-white/[0.02] border border-border/80 rounded-2xl p-4 space-y-3">
+                        <div className="flex items-center gap-2 pb-2 border-b border-border/50">
+                          <Target className="w-4 h-4 text-primary" />
+                          <h3 className="text-xs font-bold uppercase tracking-wider text-textPrimary">
+                            Where Will the IPO Money Go? (Objects of Issue)
+                          </h3>
+                        </div>
+                        <div className="space-y-2.5">
+                          {fundamentals.objectsOfIssue.map((obj, oIdx) => (
+                            <div key={oIdx} className="space-y-1 text-xs">
+                              <div className="flex items-start justify-between gap-2">
+                                <span className="text-textPrimary font-medium">{obj.object}</span>
+                                <span className="font-mono font-bold text-textPrimary flex-shrink-0">
+                                  {obj.amountCr != null ? `₹${obj.amountCr} Cr` : 'Allocated'}
+                                  {obj.sharePct != null ? ` (${obj.sharePct}%)` : ''}
+                                </span>
+                              </div>
+                              {obj.sharePct != null && (
+                                <div className="h-1.5 w-full bg-slate-200 dark:bg-white/10 rounded-full overflow-hidden">
+                                  <div
+                                    className={clsx(
+                                      "h-full rounded-full",
+                                      /repay|prepay|loan|debt|borrowing/i.test(obj.object) ? "bg-amber-500" : "bg-primary"
+                                    )}
+                                    style={{ width: `${Math.min(100, obj.sharePct)}%` }}
+                                  />
+                                </div>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* 6. Broker Recommendations & Business Snapshot */}
+                    {(fundamentals.about?.summary?.length > 0 || fundamentals.about?.strengths?.length > 0 || fundamentals.recommendations) && (
+                      <div className="bg-slate-50/70 dark:bg-white/[0.02] border border-border/80 rounded-2xl p-4 space-y-3 text-xs">
+                        <div className="flex items-center gap-2 pb-2 border-b border-border/50">
+                          <Info className="w-4 h-4 text-primary" />
+                          <h3 className="text-xs font-bold uppercase tracking-wider text-textPrimary">
+                            Business Snapshot & Competitive Strengths
+                          </h3>
+                        </div>
+
+                        {fundamentals.about?.summary?.map((p, idx) => (
+                          <p key={idx} className="text-textSecondary leading-relaxed">{p}</p>
+                        ))}
+
+                        {fundamentals.about?.strengths?.length > 0 && (
+                          <div className="pt-1">
+                            <span className="text-[10px] font-bold uppercase tracking-wider text-textMuted block mb-1.5">
+                              Core Strengths
+                            </span>
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                              {fundamentals.about.strengths.map((s, idx) => (
+                                <div key={idx} className="flex items-start gap-1.5 text-textPrimary bg-surface border border-border/50 rounded-lg px-2.5 py-1.5">
+                                  <Check className="w-3.5 h-3.5 text-emerald-500 mt-0.5 flex-shrink-0" />
+                                  <span>{s}</span>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+
+                        {fundamentals.recommendations?.brokers && (
+                          <div className="pt-2 border-t border-border/50">
+                            <span className="text-[10px] font-bold uppercase tracking-wider text-textMuted block mb-1.5">
+                              Broker / Analyst Review Tally
+                            </span>
+                            <div className="grid grid-cols-4 gap-2 text-center font-mono">
+                              <div className="bg-emerald-500/10 border border-emerald-500/20 rounded-xl p-2">
+                                <span className="text-[10px] text-emerald-600 dark:text-emerald-400 font-sans block">Subscribe</span>
+                                <span className="text-sm font-bold text-textPrimary">{fundamentals.recommendations.brokers.subscribe}</span>
+                              </div>
+                              <div className="bg-blue-500/10 border border-blue-500/20 rounded-xl p-2">
+                                <span className="text-[10px] text-blue-600 dark:text-blue-400 font-sans block">May Apply</span>
+                                <span className="text-sm font-bold text-textPrimary">{fundamentals.recommendations.brokers.mayApply}</span>
+                              </div>
+                              <div className="bg-slate-500/10 border border-border rounded-xl p-2">
+                                <span className="text-[10px] text-textMuted font-sans block">Neutral</span>
+                                <span className="text-sm font-bold text-textPrimary">{fundamentals.recommendations.brokers.neutral}</span>
+                              </div>
+                              <div className="bg-red-500/10 border border-red-500/20 rounded-xl p-2">
+                                <span className="text-[10px] text-red-500 font-sans block">Avoid</span>
+                                <span className="text-sm font-bold text-textPrimary">{fundamentals.recommendations.brokers.avoid}</span>
+                              </div>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+            )}
+
+            {/* ── TAB 3: PEERS, QUOTA RESERVATIONS & REGISTRAR ── */}
+            {activeTab === 'peers' && (
+              <div className="space-y-5">
+                {detailsLoading && !fundamentals ? (
+                  <div className="space-y-4 animate-pulse">
+                    <div className="h-36 bg-slate-200 dark:bg-white/5 rounded-2xl" />
+                    <div className="h-44 bg-slate-200 dark:bg-white/5 rounded-2xl" />
+                  </div>
+                ) : !fundamentals ? (
+                  <div className="bg-slate-50 dark:bg-white/[0.02] border border-border rounded-2xl p-8 text-center">
+                    <Building2 className="w-8 h-8 text-textMuted mx-auto mb-2 opacity-50" />
+                    <p className="text-sm font-semibold text-textPrimary">Peer & Quota Data Unavailable</p>
+                  </div>
+                ) : (
+                  <>
+                    {/* 1. Recently Listed Sector Peers */}
+                    {fundamentals.peers?.length > 0 && (
+                      <div className="bg-slate-50/70 dark:bg-white/[0.02] border border-border/80 rounded-2xl p-4 space-y-3">
+                        <div className="flex items-center gap-2 pb-2 border-b border-border/50">
+                          <Award className="w-4 h-4 text-primary" />
+                          <h3 className="text-xs font-bold uppercase tracking-wider text-textPrimary">
+                            Recently Listed Sector Peers (Listing Track Record)
+                          </h3>
+                        </div>
+                        <div className="overflow-x-auto -mx-1 sm:mx-0">
+                          <table className="w-full text-left text-xs whitespace-nowrap">
+                            <thead>
+                              <tr className="border-b border-border/60 text-[10px] uppercase tracking-wider text-textMuted font-semibold">
+                                <th className="pb-2 pl-2">Company</th>
+                                <th className="pb-2 text-right">Size</th>
+                                <th className="pb-2 text-right">Price</th>
+                                <th className="pb-2 text-right">P/E</th>
+                                <th className="pb-2 text-right">Listing Gain</th>
+                                <th className="pb-2 pr-2 text-right">Current LTP</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-border/40 font-mono">
+                              {fundamentals.peers.map((peer, pIdx) => {
+                                const isPos = String(peer.listingGainPct || '').includes('+') || parseFloat(peer.listingGainPct) > 0;
+                                return (
+                                  <tr key={pIdx} className="hover:bg-slate-100/60 dark:hover:bg-white/[0.02]">
+                                    <td className="py-2 pl-2 font-sans font-semibold text-textPrimary max-w-[180px] truncate" title={peer.company}>
+                                      {peer.company}
+                                    </td>
+                                    <td className="py-2 text-right text-textMuted">{peer.issueSize}</td>
+                                    <td className="py-2 text-right text-textPrimary">{peer.issuePrice}</td>
+                                    <td className="py-2 text-right text-textMuted">{peer.peRatio}</td>
+                                    <td className={clsx(
+                                      "py-2 text-right font-bold",
+                                      isPos ? "text-emerald-600 dark:text-emerald-400" : "text-red-500"
+                                    )}>
+                                      {peer.listingGainPct}
+                                    </td>
+                                    <td className="py-2 pr-2 text-right font-bold text-textPrimary">{peer.ltp}</td>
+                                  </tr>
+                                );
+                              })}
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* 2. Investor Category Reservations */}
+                    {fundamentals.reservations?.length > 0 && (
+                      <div className="bg-slate-50/70 dark:bg-white/[0.02] border border-border/80 rounded-2xl p-4 space-y-3">
+                        <div className="flex items-center justify-between pb-2 border-b border-border/50">
+                          <div className="flex items-center gap-2">
+                            <PieChart className="w-4 h-4 text-primary" />
+                            <h3 className="text-xs font-bold uppercase tracking-wider text-textPrimary">
+                              Issue Quota Reservation Breakdown
+                            </h3>
+                          </div>
+                          {fundamentals.totalApplications && (
+                            <span className="text-[11px] font-mono font-bold text-primary">
+                              {fundamentals.totalApplications} Live Apps
+                            </span>
+                          )}
+                        </div>
+                        <div className="overflow-x-auto -mx-1 sm:mx-0">
+                          <table className="w-full text-left text-xs whitespace-nowrap">
+                            <thead>
+                              <tr className="border-b border-border/60 text-[10px] uppercase tracking-wider text-textMuted font-semibold">
+                                <th className="pb-2 pl-2">Investor Category</th>
+                                <th className="pb-2 text-right">Shares Offered</th>
+                                <th className="pb-2 text-right">% Net Issue</th>
+                                <th className="pb-2 pr-2 text-right">% Total</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-border/40 font-mono">
+                              {fundamentals.reservations.map((resRow, rIdx) => (
+                                <tr key={rIdx} className="hover:bg-slate-100/60 dark:hover:bg-white/[0.02]">
+                                  <td className="py-2 pl-2 font-sans font-semibold text-textPrimary">{resRow.category}</td>
+                                  <td className="py-2 text-right text-textSecondary">{resRow.shares}</td>
+                                  <td className="py-2 text-right text-textMuted">{resRow.netIssuePct}</td>
+                                  <td className="py-2 pr-2 text-right font-semibold text-textPrimary">{resRow.totalIssuePct}</td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* 3. Registrar, Market Maker & Lead Manager */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                      {fundamentals.registrar && (
+                        <div className="bg-slate-50/70 dark:bg-white/[0.02] border border-border/80 rounded-2xl p-4 space-y-2">
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-textMuted block">
+                            Official IPO Registrar
+                          </span>
+                          <p className="font-bold text-sm text-textPrimary">{fundamentals.registrar.name || 'Assigned Registrar'}</p>
+                          {fundamentals.registrar.email && (
+                            <p className="text-textMuted font-mono text-[11px]">{fundamentals.registrar.email}</p>
+                          )}
+                          {fundamentals.registrar.website && (
+                            <a
+                              href={fundamentals.registrar.website}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-primary/10 text-primary font-semibold hover:bg-primary/20 transition-colors"
+                            >
+                              Open Registrar Allotment Portal <ExternalLink className="w-3.5 h-3.5" />
+                            </a>
+                          )}
+                        </div>
+                      )}
+
+                      {(fundamentals.leadManagers?.length > 0 || fundamentals.issueDetails?.marketMaker) && (
+                        <div className="bg-slate-50/70 dark:bg-white/[0.02] border border-border/80 rounded-2xl p-4 space-y-2">
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-textMuted block">
+                            Book Running Lead Manager(s) & Market Maker
+                          </span>
+                          {fundamentals.leadManagers?.length > 0 && (
+                            <div>
+                              <span className="text-[10px] text-textMuted block">Lead Manager(s)</span>
+                              <p className="font-bold text-textPrimary">{fundamentals.leadManagers.join(', ')}</p>
+                            </div>
+                          )}
+                          {fundamentals.issueDetails?.marketMaker && (
+                            <div>
+                              <span className="text-[10px] text-textMuted block">Market Maker</span>
+                              <p className="font-medium text-textPrimary">{fundamentals.issueDetails.marketMaker}</p>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  </>
+                )}
+              </div>
+            )}
           </div>
 
           {/* Sticky Action Footer */}
