@@ -21,7 +21,7 @@ const {
 } = require('./chittorgarhScraper');
 const { fetchIpoGmpData } = require('../services/ipoService');
 const { getNSECookies, getNSEHeaders, resetNSESession } = require('./nseScraper');
-const { parseSubscriptionValue } = require('./ipoAllotmentMath');
+const { parseSubscriptionValueStrict } = require('./ipoAllotmentMath');
 
 const NSE_IPO_CURRENT_URL = 'https://www.nseindia.com/api/ipo-current-issue';
 const NSE_IPO_UPCOMING_URL = 'https://www.nseindia.com/api/all-upcoming-issues?category=ipo';
@@ -29,6 +29,7 @@ const NSE_IPO_DETAIL_URL = 'https://www.nseindia.com/api/ipo-detail';
 
 let _nseIpoListCache = { data: null, fetchedAt: 0 };
 const NSE_LIST_TTL_MS = 5 * 60 * 1000;
+const _lastValidSubSnapshotCache = new Map(); // canonicalKey -> { subs, subUpdatedAt, subSrcName, retrievedAt }
 
 function toFiniteNumber(val) {
   if (val === null || val === undefined || val === '' || val === '—' || val === '-' || val === 'N/A') return null;
@@ -288,30 +289,37 @@ function findBestCandidate(queryName, symbol, ipoId, list, extractNameFn, extrac
 /**
  * Computes the 5-dimension Data Confidence Score and Evidence Status.
  */
+/**
+ * Computes the 6-dimension Data Confidence Score and Evidence Status honestly.
+ * Never yields ~95+ confidence when RHP Cash Flow / Litigation schedules or active bids are unextracted.
+ */
 function computeDataConfidence({
   hasNseOfficial,
   hasChittorgarhFund,
   hasMarketGmp,
+  hasCashFlow,
+  hasLiveBidsDuringOpen,
+  status,
   requiredFields,
   extractedAgesMinutes,
   conflicts,
   failedChecksCount,
   hardGateFailed,
 }) {
-  // 1. Source Authority (25%)
+  // 1. Source Authority (20%)
   let sAuth = 20;
-  if (hasNseOfficial && hasChittorgarhFund) sAuth = 100;
-  else if (hasChittorgarhFund) sAuth = 75;
+  if (hasNseOfficial && hasChittorgarhFund) sAuth = 92;
+  else if (hasChittorgarhFund) sAuth = 74; // Secondary structured summary without direct NSE official match
   else if (hasNseOfficial) sAuth = 65;
   else if (hasMarketGmp) sAuth = 35;
 
-  // 2. Completeness / Coverage (30%)
+  // 2. Completeness / Coverage (25%)
   const totalReq = requiredFields.length || 1;
   const presentReq = requiredFields.filter(f => f && f.verificationStatus !== 'missing' && f.value !== null && f.value !== undefined).length;
   const coveragePercentage = Math.round((presentReq / totalReq) * 100);
   const sComp = coveragePercentage;
 
-  // 3. Freshness (20%)
+  // 3. Freshness (15%)
   let sFresh = 100;
   for (const ageMin of extractedAgesMinutes) {
     if (ageMin === null || ageMin === undefined) continue;
@@ -319,31 +327,45 @@ function computeDataConfidence({
     else if (ageMin > 120) sFresh -= 20;
     else if (ageMin > 60) sFresh -= 10;
   }
+  if ((status === 'OPEN' || status === 'CT') && !hasLiveBidsDuringOpen) {
+    sFresh = Math.min(sFresh, 55);
+  }
   sFresh = Math.max(0, Math.min(100, sFresh));
 
-  // 4. Cross-Source Consistency (15%)
-  let sCons = 100;
+  // 4. Reconciliation / Cross-Source Consistency (15%)
+  let sRecon = 100;
   let criticalCount = 0;
   for (const c of conflicts) {
     if (c.severity === 'critical') {
       criticalCount++;
-      sCons -= 45;
+      sRecon -= 45;
     } else {
-      sCons -= 20;
+      sRecon -= 15;
     }
   }
-  sCons = Math.max(0, Math.min(100, sCons));
+  sRecon = Math.max(0, Math.min(100, sRecon));
 
-  // 5. Extraction Reliability (10%)
-  const sExtract = Math.max(0, 100 - failedChecksCount * 20);
+  // 5. Extraction Confidence (15% — penalized when RHP Cash Flow & litigation schedules unextracted)
+  let sExtract = Math.max(0, 100 - failedChecksCount * 15);
+  if (!hasCashFlow) sExtract -= 15;
+  sExtract = Math.max(0, Math.min(100, sExtract));
 
-  const confidenceScore = Math.round(
-    0.25 * sAuth +
-    0.30 * sComp +
-    0.20 * sFresh +
-    0.15 * sCons +
-    0.10 * sExtract
+  // 6. Calculation Confidence (10%)
+  const sCalc = Math.max(0, 100 - failedChecksCount * 20);
+
+  let confidenceScore = Math.round(
+    0.20 * sAuth +
+    0.25 * sComp +
+    0.15 * sFresh +
+    0.15 * sRecon +
+    0.15 * sExtract +
+    0.10 * sCalc
   );
+
+  // Hard cap: secondary summary missing cash-flow statements cannot exceed 82 confidence
+  if (!hasCashFlow) {
+    confidenceScore = Math.min(confidenceScore, 82);
+  }
 
   let evidenceStatus = 'Verified';
   if (hardGateFailed || coveragePercentage < 45) {
@@ -352,7 +374,7 @@ function computeDataConfidence({
     evidenceStatus = 'Conflicting Data';
   } else if (sFresh < 40) {
     evidenceStatus = 'Stale Data';
-  } else if (confidenceScore < 80) {
+  } else if (!hasCashFlow || confidenceScore < 82) {
     evidenceStatus = 'Partially Verified';
   }
 
@@ -364,8 +386,11 @@ function computeDataConfidence({
       sourceAuthority: sAuth,
       completeness: sComp,
       freshness: sFresh,
-      consistency: sCons,
+      consistency: sRecon,
+      reconciliationConfidence: sRecon,
       extractionReliability: sExtract,
+      extractionConfidence: sExtract,
+      calculationConfidence: sCalc,
     },
   };
 }
@@ -750,14 +775,15 @@ async function resolveVerifiedIpo(rawRequest, deps = {}) {
     verificationStatus: cgFund?.registrar?.name ? 'secondary_verified' : 'missing',
   }));
 
-  // ── Financials: Strict Separation of 12M Fiscal Years vs Interim Stub Periods ─
+  // ── Financials: Strict Separation of Revenue from Ops vs Total Income & 12M FY vs Interim Stubs ─
   const rawPeriods = Array.isArray(cgFund?.financials?.periods) ? cgFund.financials.periods : [];
   const rawFinRows = cgFund?.financials?.rows || {};
   let rows = rawFinRows;
   if (Array.isArray(rawFinRows)) {
     const findFinArr = (rx) => rawFinRows.find(r => rx.test(String(r.metric || '')))?.values || [];
     rows = {
-      totalIncome: findFinArr(/total income|revenue from operations|\brevenue\b/i),
+      revenueFromOperations: findFinArr(/revenue from operations|operating revenue/i),
+      totalIncome: findFinArr(/^total income$|total income|\brevenue\b/i),
       ebitda: findFinArr(/\bebitda\b/i),
       pat: findFinArr(/profit after tax|\bpat\b|net profit/i),
       netWorth: findFinArr(/net\s*worth/i),
@@ -765,11 +791,14 @@ async function resolveVerifiedIpo(rawRequest, deps = {}) {
       assets: findFinArr(/^total\s*assets$|^assets$/i),
     };
   }
+  const aboutSummaryStr = Array.isArray(cgFund?.about?.summary)
+    ? cgFund.about.summary.join(' ')
+    : (cgFund?.about?.summary || cgFund?.aboutText || '');
   const { reportingBasis: detectedBasis, auditStatus: detectedAudit } = detectBasisAndAuditStatus([
     issueDet.reportingBasis,
     cgFund?.financials?.reportingBasis,
     cgFund?.financials?.basis,
-    cgFund?.about?.summary || cgFund?.aboutText,
+    aboutSummaryStr,
     ...(cgFund?.about?.strengths || cgFund?.highlights || []),
   ]);
 
@@ -783,6 +812,7 @@ async function resolveVerifiedIpo(rawRequest, deps = {}) {
   for (let idx = 0; idx < rawPeriods.length; idx++) {
     const pLabel = rawPeriods[idx];
     const cls = classifyFinancialPeriod(pLabel);
+    const opRevVal = toFiniteNumber(rows.revenueFromOperations?.[idx]);
     const incVal = toFiniteNumber(rows.totalIncome?.[idx]);
     const ebitdaVal = toFiniteNumber(rows.ebitda?.[idx]);
     const patVal = toFiniteNumber(rows.pat?.[idx]);
@@ -798,6 +828,20 @@ async function resolveVerifiedIpo(rawRequest, deps = {}) {
       fullFiscalYears.push({
         _sortKey: cls.sortKey,
         periodLabel: pLabel,
+        revenueFromOperationsCr: addEv(makeProvenance({
+          evidenceId: `EV_FIN_OP_REV_${periodTag}`,
+          value: opRevVal,
+          displayValue: formatInrCr(opRevVal),
+          currency: 'INR',
+          unit: 'Crore',
+          period: `FY (${pLabel})`,
+          reportingBasis: rowBasis,
+          auditStatus: rowAudit,
+          sourceName: opRevVal != null ? 'Chittorgarh Restated Financials' : 'Summary lists Total Income only (Op. Revenue separate in RHP)',
+          sourceUrl: cgSourceUrl,
+          extractedAt: cgFund?.fetchedAt || nowIso,
+          verificationStatus: opRevVal != null ? 'secondary_verified' : 'missing',
+        })),
         totalIncomeCr: addEv(makeProvenance({
           evidenceId: `EV_FIN_REV_${periodTag}`,
           value: incVal,
@@ -807,10 +851,10 @@ async function resolveVerifiedIpo(rawRequest, deps = {}) {
           period: `FY (${pLabel})`,
           reportingBasis: rowBasis,
           auditStatus: rowAudit,
-          sourceName: 'Chittorgarh Restated Financials',
+          sourceName: 'Chittorgarh Restated Financials (Total Income)',
           sourceUrl: cgSourceUrl,
           extractedAt: cgFund?.fetchedAt || nowIso,
-          verificationStatus: 'secondary_verified',
+          verificationStatus: incVal != null ? 'secondary_verified' : 'missing',
         })),
         ebitdaCr: addEv(makeProvenance({
           evidenceId: `EV_FIN_EBITDA_${periodTag}`,
@@ -824,7 +868,7 @@ async function resolveVerifiedIpo(rawRequest, deps = {}) {
           sourceName: 'Chittorgarh Restated Financials',
           sourceUrl: cgSourceUrl,
           extractedAt: cgFund?.fetchedAt || nowIso,
-          verificationStatus: 'secondary_verified',
+          verificationStatus: ebitdaVal != null ? 'secondary_verified' : 'missing',
         })),
         patCr: addEv(makeProvenance({
           evidenceId: `EV_FIN_PAT_${periodTag}`,
@@ -838,7 +882,7 @@ async function resolveVerifiedIpo(rawRequest, deps = {}) {
           sourceName: 'Chittorgarh Restated Financials',
           sourceUrl: cgSourceUrl,
           extractedAt: cgFund?.fetchedAt || nowIso,
-          verificationStatus: 'secondary_verified',
+          verificationStatus: patVal != null ? 'secondary_verified' : 'missing',
         })),
         netWorthCr: addEv(makeProvenance({
           evidenceId: `EV_FIN_NW_${periodTag}`,
@@ -852,7 +896,7 @@ async function resolveVerifiedIpo(rawRequest, deps = {}) {
           sourceName: 'Chittorgarh Restated Financials',
           sourceUrl: cgSourceUrl,
           extractedAt: cgFund?.fetchedAt || nowIso,
-          verificationStatus: 'secondary_verified',
+          verificationStatus: nwVal != null ? 'secondary_verified' : 'missing',
         })),
         totalBorrowingCr: addEv(makeProvenance({
           evidenceId: `EV_FIN_DEBT_${periodTag}`,
@@ -866,7 +910,7 @@ async function resolveVerifiedIpo(rawRequest, deps = {}) {
           sourceName: 'Chittorgarh Restated Financials',
           sourceUrl: cgSourceUrl,
           extractedAt: cgFund?.fetchedAt || nowIso,
-          verificationStatus: 'secondary_verified',
+          verificationStatus: debtVal != null ? 'secondary_verified' : 'missing',
         })),
         assetsCr: addEv(makeProvenance({
           evidenceId: `EV_FIN_ASSETS_${periodTag}`,
@@ -880,7 +924,7 @@ async function resolveVerifiedIpo(rawRequest, deps = {}) {
           sourceName: 'Chittorgarh Restated Financials',
           sourceUrl: cgSourceUrl,
           extractedAt: cgFund?.fetchedAt || nowIso,
-          verificationStatus: 'secondary_verified',
+          verificationStatus: astVal != null ? 'secondary_verified' : 'missing',
         })),
       });
     } else {
@@ -888,6 +932,20 @@ async function resolveVerifiedIpo(rawRequest, deps = {}) {
         _sortKey: cls.sortKey,
         periodLabel: pLabel,
         months: cls.months || 6,
+        revenueFromOperationsCr: addEv(makeProvenance({
+          evidenceId: `EV_STUB_OP_REV_${periodTag}`,
+          value: opRevVal,
+          displayValue: formatInrCr(opRevVal),
+          currency: 'INR',
+          unit: 'Crore',
+          period: `${cls.months || 6}M Stub (${pLabel})`,
+          reportingBasis: rowBasis,
+          auditStatus: 'Unaudited_Stub',
+          sourceName: 'Chittorgarh Restated Financials',
+          sourceUrl: cgSourceUrl,
+          extractedAt: cgFund?.fetchedAt || nowIso,
+          verificationStatus: opRevVal != null ? 'secondary_verified' : 'missing',
+        })),
         totalIncomeCr: addEv(makeProvenance({
           evidenceId: `EV_STUB_REV_${periodTag}`,
           value: incVal,
@@ -897,10 +955,24 @@ async function resolveVerifiedIpo(rawRequest, deps = {}) {
           period: `${cls.months || 6}M Stub (${pLabel})`,
           reportingBasis: rowBasis,
           auditStatus: 'Unaudited_Stub',
+          sourceName: 'Chittorgarh Restated Financials (Total Income)',
+          sourceUrl: cgSourceUrl,
+          extractedAt: cgFund?.fetchedAt || nowIso,
+          verificationStatus: incVal != null ? 'secondary_verified' : 'missing',
+        })),
+        ebitdaCr: addEv(makeProvenance({
+          evidenceId: `EV_STUB_EBITDA_${periodTag}`,
+          value: ebitdaVal,
+          displayValue: formatInrCr(ebitdaVal),
+          currency: 'INR',
+          unit: 'Crore',
+          period: `${cls.months || 6}M Stub (${pLabel})`,
+          reportingBasis: rowBasis,
+          auditStatus: 'Unaudited_Stub',
           sourceName: 'Chittorgarh Restated Financials',
           sourceUrl: cgSourceUrl,
           extractedAt: cgFund?.fetchedAt || nowIso,
-          verificationStatus: 'secondary_verified',
+          verificationStatus: ebitdaVal != null ? 'secondary_verified' : 'missing',
         })),
         patCr: addEv(makeProvenance({
           evidenceId: `EV_STUB_PAT_${periodTag}`,
@@ -914,7 +986,49 @@ async function resolveVerifiedIpo(rawRequest, deps = {}) {
           sourceName: 'Chittorgarh Restated Financials',
           sourceUrl: cgSourceUrl,
           extractedAt: cgFund?.fetchedAt || nowIso,
-          verificationStatus: 'secondary_verified',
+          verificationStatus: patVal != null ? 'secondary_verified' : 'missing',
+        })),
+        netWorthCr: addEv(makeProvenance({
+          evidenceId: `EV_STUB_NW_${periodTag}`,
+          value: nwVal,
+          displayValue: formatInrCr(nwVal),
+          currency: 'INR',
+          unit: 'Crore',
+          period: `${cls.months || 6}M Stub (${pLabel})`,
+          reportingBasis: rowBasis,
+          auditStatus: 'Unaudited_Stub',
+          sourceName: 'Chittorgarh Interim Balance Sheet',
+          sourceUrl: cgSourceUrl,
+          extractedAt: cgFund?.fetchedAt || nowIso,
+          verificationStatus: nwVal != null ? 'secondary_verified' : 'missing',
+        })),
+        totalBorrowingCr: addEv(makeProvenance({
+          evidenceId: `EV_STUB_DEBT_${periodTag}`,
+          value: debtVal,
+          displayValue: formatInrCr(debtVal),
+          currency: 'INR',
+          unit: 'Crore',
+          period: `${cls.months || 6}M Stub (${pLabel})`,
+          reportingBasis: rowBasis,
+          auditStatus: 'Unaudited_Stub',
+          sourceName: 'Chittorgarh Interim Balance Sheet',
+          sourceUrl: cgSourceUrl,
+          extractedAt: cgFund?.fetchedAt || nowIso,
+          verificationStatus: debtVal != null ? 'secondary_verified' : 'missing',
+        })),
+        assetsCr: addEv(makeProvenance({
+          evidenceId: `EV_STUB_ASSETS_${periodTag}`,
+          value: astVal,
+          displayValue: formatInrCr(astVal),
+          currency: 'INR',
+          unit: 'Crore',
+          period: `${cls.months || 6}M Stub (${pLabel})`,
+          reportingBasis: rowBasis,
+          auditStatus: 'Unaudited_Stub',
+          sourceName: 'Chittorgarh Interim Balance Sheet',
+          sourceUrl: cgSourceUrl,
+          extractedAt: cgFund?.fetchedAt || nowIso,
+          verificationStatus: astVal != null ? 'secondary_verified' : 'missing',
         })),
       });
     }
@@ -992,7 +1106,44 @@ async function resolveVerifiedIpo(rawRequest, deps = {}) {
   const preEpsVal = toFiniteNumber(valBlock.preIpo?.eps ?? valBlock.preIpoEps);
   const postEpsVal = toFiniteNumber(valBlock.postIpo?.eps ?? valBlock.postIpoEps);
   const prePeVal = toFiniteNumber(valBlock.preIpo?.pe ?? valBlock.preIpoPe);
-  let postPeVal = toFiniteNumber(valBlock.postIpo?.pe ?? valBlock.postIpoPe);
+  let reportedPostPeVal = toFiniteNumber(valBlock.postIpo?.pe ?? valBlock.postIpoPe);
+  let postPeVal = reportedPostPeVal;
+
+  // Separate Audited Full-Year FY P/E from Annualised Interim Stub P/E (Section 1B Fix)
+  const postIssueSharesCount = parseFirstNumber(issueDet.postIssueShares);
+  const latestFyPatVal = fullFiscalYears[0]?.patCr?.value ?? null;
+  const latestStubPatVal = stubPeriods[0]?.patCr?.value ?? null;
+  const latestStubMonths = stubPeriods[0]?.months ?? null;
+
+  let fyPostIpoPeVal = null;
+  if (postMcapVal != null && postMcapVal > 0 && latestFyPatVal != null && latestFyPatVal > 0) {
+    fyPostIpoPeVal = +(postMcapVal / latestFyPatVal).toFixed(2);
+  } else if (latestFyPatVal != null && latestFyPatVal > 0 && postIssueSharesCount && postIssueSharesCount > 0 && upperVal > 0) {
+    const impliedFyEps = (latestFyPatVal * 1e7) / postIssueSharesCount;
+    if (impliedFyEps > 0) fyPostIpoPeVal = +(upperVal / impliedFyEps).toFixed(2);
+  } else if (reportedPostPeVal != null && !latestStubPatVal) {
+    fyPostIpoPeVal = reportedPostPeVal;
+  }
+
+  let annualizedInterimPeVal = null;
+  if (postMcapVal != null && postMcapVal > 0 && latestStubPatVal != null && latestStubPatVal > 0 && latestStubMonths > 0) {
+    const annStubPat = latestStubPatVal * (12 / latestStubMonths);
+    annualizedInterimPeVal = +(postMcapVal / annStubPat).toFixed(2);
+  }
+
+  // Latest Interim Balance Sheet Position (Section 1D Fix)
+  const latestStub = stubPeriods[0] || null;
+  const latestFy = fullFiscalYears[0] || null;
+  const interimDebtVal = latestStub?.totalBorrowingCr?.value ?? null;
+  const interimNwVal = latestStub?.netWorthCr?.value ?? null;
+  const fyDebtVal = latestFy?.totalBorrowingCr?.value ?? null;
+  const interimDteVal = (interimDebtVal !== null && interimNwVal && interimNwVal > 0)
+    ? +(interimDebtVal / interimNwVal).toFixed(2)
+    : null;
+  const borrowingChangeCr = (interimDebtVal !== null && fyDebtVal !== null)
+    ? +(interimDebtVal - fyDebtVal).toFixed(2)
+    : null;
+
   const roeVal = pickKpi('roe', 'roe') ?? toFiniteNumber(cgFund?.roe);
   const ronwVal = pickKpi('ronw', 'ronw');
   const ebitdaMarginVal = pickKpi('ebitdaMargin', 'ebitdaMargin');
@@ -1037,13 +1188,54 @@ async function resolveVerifiedIpo(rawRequest, deps = {}) {
 
   const postIpoPe = addEv(makeProvenance({
     evidenceId: 'EV_VAL_POST_PE',
-    value: postPeVal,
-    displayValue: postPeVal != null ? `${postPeVal}x` : null,
+    value: fyPostIpoPeVal ?? postPeVal,
+    displayValue: (fyPostIpoPeVal ?? postPeVal) != null ? `${fyPostIpoPeVal ?? postPeVal}x` : null,
     unit: 'Times',
-    sourceName: 'Chittorgarh RHP Valuation',
+    period: fullFiscalYears[0]?.periodLabel ? `Audited FY (${fullFiscalYears[0].periodLabel})` : null,
+    auditStatus: 'Restated_Audited',
+    sourceName: fyPostIpoPeVal != null ? 'Derived from Post-Issue MCap / Audited FY PAT' : 'Chittorgarh RHP Valuation',
     sourceUrl: cgSourceUrl,
     extractedAt: cgFund?.fetchedAt || nowIso,
-    verificationStatus: postPeVal != null ? 'secondary_verified' : 'missing',
+    verificationStatus: (fyPostIpoPeVal ?? postPeVal) != null ? 'derived' : 'missing',
+  }));
+
+  const fyPostIpoPe = addEv(makeProvenance({
+    evidenceId: 'EV_VAL_FY_PE',
+    value: fyPostIpoPeVal,
+    displayValue: fyPostIpoPeVal != null ? `${fyPostIpoPeVal}x` : null,
+    unit: 'Times',
+    period: fullFiscalYears[0]?.periodLabel ? `Full Year (${fullFiscalYears[0].periodLabel})` : null,
+    auditStatus: 'Restated_Audited',
+    sourceName: 'Derived from Post-Issue MCap / Full-Year FY PAT',
+    sourceUrl: cgSourceUrl,
+    extractedAt: cgFund?.fetchedAt || nowIso,
+    verificationStatus: fyPostIpoPeVal != null ? 'derived' : 'missing',
+  }));
+
+  const annualizedInterimPe = addEv(makeProvenance({
+    evidenceId: 'EV_VAL_ANNUALIZED_INTERIM_PE',
+    value: annualizedInterimPeVal,
+    displayValue: annualizedInterimPeVal != null ? `${annualizedInterimPeVal}x` : null,
+    unit: 'Times',
+    period: latestStub ? `Annualised ${latestStub.months}M Stub (${latestStub.periodLabel})` : null,
+    auditStatus: 'Unaudited_Stub',
+    sourceName: 'Derived from Post-Issue MCap / (Interim PAT × Annualisation Factor)',
+    sourceUrl: cgSourceUrl,
+    extractedAt: cgFund?.fetchedAt || nowIso,
+    verificationStatus: annualizedInterimPeVal != null ? 'derived' : 'missing',
+  }));
+
+  const interimDebtToEquity = addEv(makeProvenance({
+    evidenceId: 'EV_KPI_INTERIM_DE',
+    value: interimDteVal,
+    displayValue: interimDteVal != null ? `${interimDteVal}x` : null,
+    unit: 'Ratio',
+    period: latestStub ? `Interim (${latestStub.periodLabel})` : null,
+    auditStatus: 'Unaudited_Stub',
+    sourceName: 'Derived from Latest Interim Borrowing / Net Worth',
+    sourceUrl: cgSourceUrl,
+    extractedAt: cgFund?.fetchedAt || nowIso,
+    verificationStatus: interimDteVal != null ? 'derived' : 'missing',
   }));
 
   const roePct = addEv(makeProvenance({
@@ -1140,15 +1332,17 @@ async function resolveVerifiedIpo(rawRequest, deps = {}) {
     verificationStatus: promPost != null ? 'secondary_verified' : 'missing',
   }));
 
+  const grossDenominator = (issueSizeCrVal && issueSizeCrVal > 0) ? issueSizeCrVal : freshIssueCrVal;
+  const freshDenominator = (freshIssueCrVal && freshIssueCrVal > 0) ? freshIssueCrVal : issueSizeCrVal;
   const objectsOfIssue = (cgFund?.objectsOfIssue || []).map((obj, idx) => {
     const amt = toFiniteNumber(obj.amountCr);
-    const totalProceeds = freshIssueCrVal || issueSizeCrVal;
-    const sharePct = (amt != null && totalProceeds && totalProceeds > 0) ? +((amt / totalProceeds) * 100).toFixed(1) : null;
+    const pctOfGrossIssue = (amt != null && grossDenominator && grossDenominator > 0) ? +((amt / grossDenominator) * 100).toFixed(2) : null;
+    const pctOfFreshIssue = (amt != null && freshDenominator && freshDenominator > 0) ? +((amt / freshDenominator) * 100).toFixed(2) : null;
     const evId = `EV_OBJ_${idx + 1}`;
     addEv(makeProvenance({
       evidenceId: evId,
       value: amt ?? obj.object,
-      displayValue: `${sanitizeUntrustedText(obj.object, 180)}${amt != null ? ` (${formatInrCr(amt)})` : ''}`,
+      displayValue: `${sanitizeUntrustedText(obj.object, 180)}${amt != null ? ` (${formatInrCr(amt)}${pctOfGrossIssue != null ? `, ${pctOfGrossIssue}% of Gross Issue` : ''})` : ''}`,
       currency: amt != null ? 'INR' : null,
       unit: amt != null ? 'Crore' : null,
       sourceName: 'Chittorgarh Objects of Issue',
@@ -1160,9 +1354,16 @@ async function resolveVerifiedIpo(rawRequest, deps = {}) {
       evidenceId: evId,
       object: sanitizeUntrustedText(obj.object, 200),
       amountCr: amt,
-      sharePct,
+      sharePct: pctOfGrossIssue,
+      pctOfGrossIssue,
+      pctOfFreshIssue,
+      denominatorUsed: grossDenominator ? `Gross Issue (₹${grossDenominator} Cr)` : null,
     };
   });
+  const objectsSpecifiedTotalCr = +objectsOfIssue.reduce((s, o) => s + (o.amountCr || 0), 0).toFixed(2);
+  const objectsUnallocatedRemainderCr = (issueSizeCrVal && objectsSpecifiedTotalCr > 0)
+    ? +Math.max(0, issueSizeCrVal - objectsSpecifiedTotalCr).toFixed(2)
+    : null;
 
   const reservations = (cgFund?.reservations || []).map(r => ({
     category: sanitizeUntrustedText(r.category, 60),
@@ -1188,9 +1389,9 @@ async function resolveVerifiedIpo(rawRequest, deps = {}) {
   }));
 
   const disclosedRisksFromRhp = [];
-  const rawAboutSummary = cgFund?.about?.summary || cgFund?.aboutText || null;
+  const rawAboutSummary = aboutSummaryStr || null;
   if (rawAboutSummary) {
-    const cleanAbout = sanitizeUntrustedText(rawAboutSummary, 850);
+    const cleanAbout = sanitizeUntrustedText(rawAboutSummary, 1400);
     addEv(makeProvenance({
       evidenceId: 'EV_RHP_BUSINESS_PROFILE',
       value: cleanAbout,
@@ -1249,11 +1450,11 @@ async function resolveVerifiedIpo(rawRequest, deps = {}) {
     };
   });
 
-  // ── Live Market: Official NSE Subscription vs Secondary & Timestamped GMP ────
+  // ── Live Market: Strict Subscription (NEVER treat '-' / null / overnight absence as 0!) ─
   const nseCats = Array.isArray(nseDetail?.activeCat?.dataList) ? nseDetail.activeCat.dataList : [];
   const findNseCatSub = (regex) => {
     const row = nseCats.find(c => regex.test(String(c.category || '')));
-    return row ? toFiniteNumber(row.noOfTimeOfTotalMeant) : null;
+    return row ? parseSubscriptionValueStrict(row.noOfTimeOfTotalMeant) : null;
   };
   const nseTotalSub = findNseCatSub(/^total$/i);
   const nseQibSub = findNseCatSub(/\bqib\b|qualified institutional/i);
@@ -1263,28 +1464,70 @@ async function resolveVerifiedIpo(rawRequest, deps = {}) {
   const cgLiveRows = Array.isArray(cgFund?.liveSubscriptionTable) ? cgFund.liveSubscriptionTable : [];
   const findCgLiveSub = (rx) => {
     const row = cgLiveRows.find(r => rx.test(String(r.category || '')));
-    return row ? parseSubscriptionValue(row.subscriptionX) : null;
+    return row ? parseSubscriptionValueStrict(row.subscriptionX) : null;
   };
   const cgSubs = cgFund?.subscriptions || {};
   const igSubs = igItem?.subscriptions || {};
 
-  const qibVal = nseQibSub ?? parseSubscriptionValue(cgSubs.qib) ?? findCgLiveSub(/\bqib\b/i) ?? parseSubscriptionValue(igSubs.qib);
-  const niiVal = nseNiiSub ?? parseSubscriptionValue(cgSubs.nii) ?? findCgLiveSub(/^nii\*?$|\bnii\b/i) ?? parseSubscriptionValue(igSubs.nii);
-  const shniVal = parseSubscriptionValue(cgSubs.shni) ?? findCgLiveSub(/\bsnii\b|small/i) ?? parseSubscriptionValue(igSubs.shni);
-  const bhniVal = parseSubscriptionValue(cgSubs.bhni) ?? findCgLiveSub(/\bbnii\b|big/i) ?? parseSubscriptionValue(igSubs.bhni);
-  const retailVal = nseRetailSub ?? parseSubscriptionValue(cgSubs.retail) ?? findCgLiveSub(/individual|retail|\brii\b/i) ?? parseSubscriptionValue(igSubs.retail);
-  const totalSubVal = nseTotalSub ?? parseSubscriptionValue(cgSubs.total) ?? findCgLiveSub(/^total$/i) ?? parseSubscriptionValue(igSubs.total);
+  // Use strict parser: only a genuine numeric >= 0 matches; '-' / '' / null fall through to next verified source
+  const pickPositiveFirst = (...vals) => {
+    const valid = vals.filter(v => v !== null && v !== undefined && Number.isFinite(v));
+    if (valid.length === 0) return null;
+    const nonZero = valid.find(v => v > 0);
+    return nonZero !== undefined ? nonZero : valid[0];
+  };
 
-  const subUpdatedAt = nseDetail?.bidDetails?.asOnDate || cgFund?.subscriptions?.updatedAt || igItem?.sub_updated_at || null;
-  const subStatus = (status === 'CLOSED') ? 'final' : (totalSubVal !== null ? 'provisional' : 'unavailable');
-  const subSrcName = nseTotalSub !== null ? 'NSE Official Bid Book' : ((cgSubs.total != null || cgLiveRows.length > 0) ? 'Chittorgarh Subscription Tracker' : 'InvestorGain Tracker');
-  const subVerStatus = nseTotalSub !== null ? 'exchange_verified' : (totalSubVal !== null ? 'secondary_verified' : 'missing');
+  let qibVal = pickPositiveFirst(nseQibSub, parseSubscriptionValueStrict(cgSubs.qib), findCgLiveSub(/\bqib\b/i), parseSubscriptionValueStrict(igSubs.qib));
+  let niiVal = pickPositiveFirst(nseNiiSub, parseSubscriptionValueStrict(cgSubs.nii), findCgLiveSub(/^nii\*?$|\bnii\b/i), parseSubscriptionValueStrict(igSubs.nii));
+  let shniVal = pickPositiveFirst(parseSubscriptionValueStrict(cgSubs.shni), findCgLiveSub(/\bsnii\b|small/i), parseSubscriptionValueStrict(igSubs.shni));
+  let bhniVal = pickPositiveFirst(parseSubscriptionValueStrict(cgSubs.bhni), findCgLiveSub(/\bbnii\b|big/i), parseSubscriptionValueStrict(igSubs.bhni));
+  let retailVal = pickPositiveFirst(nseRetailSub, parseSubscriptionValueStrict(cgSubs.retail), findCgLiveSub(/individual|retail|\brii\b/i), parseSubscriptionValueStrict(igSubs.retail));
+  let totalSubVal = pickPositiveFirst(nseTotalSub, parseSubscriptionValueStrict(cgSubs.total), findCgLiveSub(/^total$/i), parseSubscriptionValueStrict(igSubs.total));
 
-  // Extract retail application count from Chittorgarh liveSubscriptionTable if available
+  const canonicalSubKey = getCanonicalIpoKey(resolvedName);
+  let subUpdatedAt = nseDetail?.bidDetails?.asOnDate || cgFund?.subscriptions?.updatedAt || igSubs?.updatedAt || igItem?.sub_updated_at || null;
+  let subSrcName = nseTotalSub !== null
+    ? 'NSE Official Bid Book'
+    : ((findCgLiveSub(/^total$/i) !== null || cgSubs.total != null) ? 'Chittorgarh Live Subscription Table' : 'InvestorGain Tracker');
+  let subUsedLastSnapshot = false;
+
+  const hasLivePositiveBids = [qibVal, niiVal, retailVal, totalSubVal].some(v => v !== null && v > 0);
+
+  if (hasLivePositiveBids) {
+    _lastValidSubSnapshotCache.set(canonicalSubKey, {
+      qibVal, niiVal, shniVal, bhniVal, retailVal, totalSubVal,
+      subUpdatedAt: subUpdatedAt || nowIso,
+      subSrcName,
+      retrievedAt: nowIso,
+    });
+  } else if ((status === 'OPEN' || status === 'CT' || status === 'CLOSED') && _lastValidSubSnapshotCache.has(canonicalSubKey)) {
+    // Overnight/throttled gap: retain last valid non-zero exchange snapshot rather than displaying 0x!
+    const snap = _lastValidSubSnapshotCache.get(canonicalSubKey);
+    qibVal = snap.qibVal;
+    niiVal = snap.niiVal;
+    shniVal = snap.shniVal;
+    bhniVal = snap.bhniVal;
+    retailVal = snap.retailVal;
+    totalSubVal = snap.totalSubVal;
+    subUpdatedAt = snap.subUpdatedAt;
+    subSrcName = `${snap.subSrcName} (Last Available Snapshot)`;
+    subUsedLastSnapshot = true;
+  }
+
+  let subState = 'unavailable';
+  if (status === 'CLOSED' && totalSubVal !== null) subState = 'final';
+  else if (subUsedLastSnapshot) subState = 'last_available';
+  else if (totalSubVal !== null && totalSubVal > 0) subState = 'live';
+  else if (totalSubVal === 0 && (nseTotalSub === 0 || cgLiveRows.length > 0)) subState = 'awaiting_bids';
+
+  const subStatus = (subState === 'final') ? 'final' : (subState === 'live' || subState === 'last_available' ? 'provisional' : 'unavailable');
+  const subVerStatus = nseTotalSub !== null ? 'exchange_verified' : (totalSubVal !== null ? (subUsedLastSnapshot ? 'stale' : 'secondary_verified') : 'missing');
+
+  // Extract retail & total application counts from Chittorgarh liveSubscriptionTable
   const retailAppRow = cgLiveRows.find(r => /individual|retail|rii/i.test(r.category || ''));
   const totalAppRow = cgLiveRows.find(r => /^total$/i.test((r.category || '').trim()));
-  const totalAppsVal = toFiniteNumber(cgFund?.totalApplications ?? cgSubs.totalApplications) ?? toFiniteNumber(totalAppRow?.totalApplications ?? totalAppRow?.applications);
-  const retailAppsVal = toFiniteNumber(retailAppRow?.totalApplications ?? retailAppRow?.applications);
+  const totalAppsVal = parseFirstNumber(cgFund?.totalApplications ?? cgSubs.totalApplications ?? totalAppRow?.totalApplications ?? totalAppRow?.applications);
+  const retailAppsVal = parseFirstNumber(retailAppRow?.totalApplications ?? retailAppRow?.applications);
 
   const subscriptions = {
     qib: addEv(makeProvenance({
@@ -1443,40 +1686,55 @@ async function resolveVerifiedIpo(rawRequest, deps = {}) {
     }
   }
 
-  // REC_03_PE_MATH
-  if (postEpsVal !== null && postEpsVal > 0 && upperVal !== null && upperVal > 0) {
-    const calcPe = +(upperVal / postEpsVal).toFixed(2);
-    if (postPeVal !== null && postPeVal > 0) {
-      const peDrift = Math.abs(calcPe - postPeVal) / calcPe;
-      if (peDrift > 0.08) {
-        failedChecksCount++;
-        conflicts.push({
-          field: 'REC_03_PE_MATH',
-          sourceA: 'Reported Post-IPO P/E',
-          valueA: postPeVal,
-          sourceB: 'Deterministic Upper Price / Post-EPS',
-          valueB: calcPe,
-          severity: 'minor',
-        });
-        // Use deterministic calculated P/E
-        postPeVal = calcPe;
-        postIpoPe.value = calcPe;
-        postIpoPe.displayValue = `${calcPe}x (Recalc)`;
-        postIpoPe.verificationStatus = 'conflicting';
-      } else {
-        passedChecks.push('REC_03_PE_MATH');
-      }
+  // REC_03_PE_MATH — Reconcile Reported P/E against Full-Year Audited PAT P/E vs Annualised Stub P/E
+  if (fyPostIpoPeVal !== null && reportedPostPeVal !== null) {
+    const matchesAnnualizedStub = annualizedInterimPeVal !== null && Math.abs(reportedPostPeVal - annualizedInterimPeVal) / annualizedInterimPeVal <= 0.05;
+    const divergesFromFy = Math.abs(reportedPostPeVal - fyPostIpoPeVal) / fyPostIpoPeVal > 0.08;
+    if (matchesAnnualizedStub && divergesFromFy) {
+      conflicts.push({
+        field: 'REC_03_PE_ANNUALISED_LABEL',
+        sourceA: `FY26 Full-Year PAT P/E`,
+        valueA: `${fyPostIpoPeVal}x`,
+        sourceB: `Reported Annualised Interim P/E`,
+        valueB: `${reportedPostPeVal}x (based on ${latestStub?.months || 6}M stub PAT)`,
+        severity: 'minor',
+      });
+    } else if (!matchesAnnualizedStub && divergesFromFy) {
+      failedChecksCount++;
+      conflicts.push({
+        field: 'REC_03_PE_MATH',
+        sourceA: 'Reported Post-IPO P/E',
+        valueA: reportedPostPeVal,
+        sourceB: 'Deterministic Full-Year FY P/E',
+        valueB: fyPostIpoPeVal,
+        severity: 'minor',
+      });
     } else {
+      passedChecks.push('REC_03_PE_MATH');
+    }
+  } else if (postEpsVal !== null && postEpsVal > 0 && upperVal !== null && upperVal > 0) {
+    const calcPe = +(upperVal / postEpsVal).toFixed(2);
+    if (postPeVal !== null && postPeVal > 0 && Math.abs(calcPe - postPeVal) / calcPe > 0.08) {
+      failedChecksCount++;
+      conflicts.push({
+        field: 'REC_03_PE_MATH',
+        sourceA: 'Reported Post-IPO P/E',
+        valueA: postPeVal,
+        sourceB: 'Deterministic Upper Price / Post-EPS',
+        valueB: calcPe,
+        severity: 'minor',
+      });
       postPeVal = calcPe;
       postIpoPe.value = calcPe;
       postIpoPe.displayValue = `${calcPe}x`;
-      postIpoPe.verificationStatus = 'derived';
+      postIpoPe.verificationStatus = 'conflicting';
+    } else {
       passedChecks.push('REC_03_PE_MATH');
     }
   }
 
   // REC_04_SUB_CROSS
-  const igTotalParsed = parseSubscriptionValue(igSubs.total);
+  const igTotalParsed = parseSubscriptionValueStrict(igSubs.total);
   if (nseTotalSub !== null && igTotalParsed !== null && Math.max(nseTotalSub, igTotalParsed) > 0) {
     const denom = Math.max(nseTotalSub, igTotalParsed);
     const subDrift = Math.abs(nseTotalSub - igTotalParsed) / denom;
@@ -1510,14 +1768,45 @@ async function resolveVerifiedIpo(rawRequest, deps = {}) {
     passedChecks.push('REC_05_BASIS_GUARD');
   }
 
-  // Track explicit missing disclosures
-  if (fullFiscalYears.length < 2) missingDisclosures.push('Minimum 2 full 12-month audited fiscal years unavailable');
-  if (cfoVal === null) missingDisclosures.push('Operating Cash Flow (CFO) & Free Cash Flow (FCF) not present in summary table');
-  if (postEpsVal === null) missingDisclosures.push('Post-IPO Diluted EPS not disclosed');
-  if (peers.length < 2) missingDisclosures.push('Fewer than 2 industry peer comparables available');
-  if (objectsOfIssue.length === 0) missingDisclosures.push('Detailed RHP Objects of the Issue breakdown not extracted');
-  if (promoterPostPct.value === null) missingDisclosures.push('Post-IPO Promoter Shareholding % missing');
-  if (stubPeriods.length > 0) missingDisclosures.push(`Interim ${stubPeriods[0].months}M stub (${stubPeriods[0].periodLabel}) excluded from FY CAGR & P/E per REC_05`);
+  // Explicit 4-State Missing Disclosures Classification
+  const missingDisclosuresStructured = [];
+  const pushMissing = (category, state, detail) => {
+    missingDisclosures.push(`[${state}] ${category}: ${detail}`);
+    missingDisclosuresStructured.push({ category, state, detail });
+  };
+
+  if (fullFiscalYears.length < 2) {
+    pushMissing('Restated Financials', 'Not Disclosed', 'Fewer than 2 full 12-month fiscal years available');
+  }
+  const hasAnyOpRev = fullFiscalYears.some(y => y.revenueFromOperationsCr?.value != null);
+  if (!hasAnyOpRev) {
+    pushMissing('Operating vs Total Income Split', 'Not Extracted', 'Summary table reports Total Income only; Revenue from Operations excluding Other Income requires full RHP P&L schedule');
+  }
+  const oldestFy = fullFiscalYears[fullFiscalYears.length - 1];
+  if (oldestFy && oldestFy.totalIncomeCr?.value === null && oldestFy.patCr?.value === null && oldestFy.ebitdaCr?.value !== null) {
+    pushMissing(`Historical Comparability (${oldestFy.periodLabel})`, 'Not Comparable', 'Earlier period shows partial predecessor metrics; business takeover / recent incorporation prevents direct full-year YoY comparison');
+  }
+  if (cfoVal === null) {
+    pushMissing('Cash Flow Statement (CFO / FCF)', 'Not Extracted', 'Operating Cash Flow & Free Cash Flow are not present in summary feed; cash conversion unverified');
+  }
+  if (postEpsVal === null) {
+    pushMissing('Post-IPO Diluted EPS', 'Not Disclosed', 'Diluted post-issue EPS figure missing from valuation table');
+  }
+  if (peers.length < 2) {
+    pushMissing('Sector Valuation Peers', 'Not Disclosed', 'Fewer than 2 same-subsector comparable peers listed');
+  } else {
+    pushMissing('Peer Fundamental Comparability', 'Not Verified', 'Summary peers only provide P/E & listing gain; EV/EBITDA, sub-model match & equivalent period comparability unverified');
+  }
+  if (objectsOfIssue.length === 0) {
+    pushMissing('Objects of the Issue', 'Not Extracted', 'Detailed IPO fund allocation schedule unavailable');
+  }
+  if (promoterPostPct.value === null) {
+    pushMissing('Promoter Holding Dilution', 'Not Disclosed', 'Post-IPO Promoter Shareholding % missing');
+  }
+  if (stubPeriods.length > 0) {
+    pushMissing('Interim Stub Period Separation', 'Not Comparable', `${stubPeriods[0].months}M interim (${stubPeriods[0].periodLabel}) kept separate from 12M FY YoY growth & FY P/E`);
+  }
+  pushMissing('Governance, Leases & Litigation Schedules', 'Not Extracted', 'RHP litigation tables, tax disputes, and promoter/related-party lease agreements are not included in summary HTML');
 
   // Required baseline fields for completeness ratio
   const requiredFields = [
@@ -1537,7 +1826,7 @@ async function resolveVerifiedIpo(rawRequest, deps = {}) {
   ];
 
   // Freshness calculation in minutes
-  const gmpAgeMin = igItem?.gmp_updated_at ? Math.max(0, (Date.now() - Date.parse(igItem.gmp_updated_at)) / 60000) : null;
+  const gmpAgeMin = gmpUpdatedRaw ? Math.max(0, (Date.now() - Date.parse(gmpUpdatedRaw)) / 60000) : null;
   const subAgeMin = (subUpdatedAt && !Number.isNaN(Date.parse(subUpdatedAt))) ? Math.max(0, (Date.now() - Date.parse(subUpdatedAt)) / 60000) : null;
   const activeFreshCheck = (status === 'OPEN' || status === 'CT') ? [subAgeMin, gmpAgeMin].filter(v => v !== null && !Number.isNaN(v)) : [];
 
@@ -1558,6 +1847,9 @@ async function resolveVerifiedIpo(rawRequest, deps = {}) {
     hasNseOfficial: Boolean(nseItem || nseDetail),
     hasChittorgarhFund: Boolean(cgFund),
     hasMarketGmp: Boolean(igItem),
+    hasCashFlow: cfoVal !== null,
+    hasLiveBidsDuringOpen: totalSubVal !== null && (totalSubVal > 0 || status === 'UPCOMING'),
+    status,
     requiredFields,
     extractedAgesMinutes: activeFreshCheck,
     conflicts,
@@ -1654,11 +1946,17 @@ async function resolveVerifiedIpo(rawRequest, deps = {}) {
       postIpoEps,
       preIpoPe,
       postIpoPe,
+      fyPostIpoPe,
+      annualizedInterimPe,
+      reportedPostPe: reportedPostPeVal,
+      postIssueSharesCount,
       roePct,
       ronwPct,
       ebitdaMarginPct,
       patMarginPct,
       debtToEquity,
+      interimDebtToEquity,
+      borrowingChangeCr,
       pbRatio,
     },
     structureAndGovernance: {
@@ -1668,16 +1966,21 @@ async function resolveVerifiedIpo(rawRequest, deps = {}) {
       publicPostPct: pubPost,
       shareholdingBlocked: shpBlocked,
       objectsOfIssue,
+      objectsSpecifiedTotalCr,
+      objectsUnallocatedRemainderCr,
       reservations,
       anchorPresence,
-      aboutSummary: cgFund?.aboutText ? sanitizeUntrustedText(cgFund.aboutText, 850) : null,
+      aboutSummary: rawAboutSummary ? sanitizeUntrustedText(rawAboutSummary, 1400) : null,
       disclosedRisksFromRhp,
       lotSizeTable: cgFund?.lotSizeTable || [],
     },
     peers,
     liveMarket: {
+      subscriptionState: subState,
       subscriptionStatus: subStatus,
       subscriptionUpdatedAt: subUpdatedAt,
+      subscriptionRetrievedAt: nowIso,
+      liveSubscriptionTable: cgLiveRows,
       subscriptions,
       gmp: {
         currentGmp: currentGmpProv,
@@ -1692,6 +1995,7 @@ async function resolveVerifiedIpo(rawRequest, deps = {}) {
       passedChecks,
       conflicts,
       missingDisclosures,
+      missingDisclosuresStructured,
       hardGateFailed,
       hardGateReasons,
     },

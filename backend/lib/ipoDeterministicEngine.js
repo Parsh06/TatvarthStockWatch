@@ -12,7 +12,7 @@
 
 const { computeMechanismAwareAllotment } = require('./ipoAllotmentMath');
 
-const RULESET_VERSION = 'v2.0.0';
+const RULESET_VERSION = 'v2.1.0';
 const ALLOTMENT_RULES_VERSION = 'sebi_icdr_v2';
 
 function median(arr) {
@@ -104,7 +104,20 @@ function computePeerAnalysis(rawPeers, postIpoPe, upperPrice) {
  */
 function computeListingScenarios(verifiedRecord, peerStats) {
   const upperPrice = verifiedRecord.pricingAndDates.upperPrice.value;
-  const postEps = verifiedRecord.ratiosAndValuation.postIpoEps.value;
+  const reportedPostEps = verifiedRecord.ratiosAndValuation.postIpoEps.value;
+  const postShares = verifiedRecord.ratiosAndValuation.postIssueSharesCount;
+  const latestFyPat = verifiedRecord.financials.fullFiscalYears[0]?.patCr?.value ?? null;
+  const latestFyPeriod = verifiedRecord.financials.fullFiscalYears[0]?.periodLabel || 'Latest FY';
+
+  // Prefer audited Full-Year FY Post-IPO EPS so P/E & scenarios never contradict
+  const derivedFyEps = (latestFyPat != null && latestFyPat > 0 && postShares != null && postShares > 0)
+    ? +((latestFyPat * 1e7) / postShares).toFixed(2)
+    : null;
+  const effectiveEps = derivedFyEps ?? reportedPostEps;
+  const epsBasis = derivedFyEps != null
+    ? `Audited ${latestFyPeriod} Diluted Post-IPO EPS (₹${derivedFyEps})`
+    : (reportedPostEps != null ? `Reported Post-IPO EPS (₹${reportedPostEps})` : 'Unavailable');
+
   const qibSub = verifiedRecord.liveMarket.subscriptions.qib.value;
   const totalSub = verifiedRecord.liveMarket.subscriptions.total.value;
   const currentGmp = verifiedRecord.liveMarket.gmp.currentGmp.value;
@@ -129,7 +142,7 @@ function computeListingScenarios(verifiedRecord, peerStats) {
 
   const estimable = Boolean(
     upperPrice && upperPrice > 0 &&
-    postEps !== null && postEps > 0 &&
+    effectiveEps !== null && effectiveEps > 0 &&
     peerStats.hasEnoughPeers &&
     peerStats.medianPeerPe > 0 &&
     peerStats.minMeaningfulPeerPe > 0 &&
@@ -137,7 +150,7 @@ function computeListingScenarios(verifiedRecord, peerStats) {
   );
 
   if (!estimable) {
-    const reason = (postEps === null || postEps <= 0)
+    const reason = (effectiveEps === null || effectiveEps <= 0)
       ? 'Not Estimable: Negative, zero, or undisclosed Post-IPO EPS prohibits P/E multiple modeling.'
       : 'Not Estimable: Fewer than 2 meaningful profitable sector peers available for multiple calibration.';
     return {
@@ -146,6 +159,7 @@ function computeListingScenarios(verifiedRecord, peerStats) {
         estimable: false,
         status: 'Not Estimable',
         reason,
+        inputsUsed: { epsUsed: effectiveEps, epsBasis },
         bearish: null,
         base: null,
         bullish: null,
@@ -166,9 +180,9 @@ function computeListingScenarios(verifiedRecord, peerStats) {
     else if (totalSub < 1) demandAdj = 0.95;
   }
 
-  const bearPrice = +Math.min(postEps * peerStats.minMeaningfulPeerPe * 0.90, upperPrice * 0.88).toFixed(2);
-  const basePrice = +(postEps * peerStats.medianPeerPe * demandAdj).toFixed(2);
-  const bullPrice = +(postEps * peerStats.p75PeerPe * Math.min(1.20, demandAdj + 0.05)).toFixed(2);
+  const bearPrice = +Math.min(effectiveEps * peerStats.minMeaningfulPeerPe * 0.90, upperPrice * 0.88).toFixed(2);
+  const basePrice = +(effectiveEps * peerStats.medianPeerPe * demandAdj).toFixed(2);
+  const bullPrice = +(effectiveEps * peerStats.p75PeerPe * Math.min(1.20, demandAdj + 0.05)).toFixed(2);
 
   const fmtPct = (p) => +(((p - upperPrice) / upperPrice) * 100).toFixed(1);
 
@@ -176,22 +190,32 @@ function computeListingScenarios(verifiedRecord, peerStats) {
     gmpImplied,
     fundamentalScenarios: {
       estimable: true,
-      status: 'Calibrated from Peer Multiples & Post-EPS',
-      methodology: `Sector P/E range (${peerStats.minMeaningfulPeerPe}x – ${peerStats.p75PeerPe}x) applied to Post-IPO EPS ₹${postEps} with ${demandAdj.toFixed(2)}x demand scalar.`,
+      status: 'Calibrated from Peer Multiples & Audited FY EPS',
+      methodology: `${epsBasis} × Sector P/E range (${peerStats.minMeaningfulPeerPe}x – ${peerStats.p75PeerPe}x across ${peerStats.meaningfulPeerCount} peers) × ${demandAdj.toFixed(2)}x demand scalar.`,
+      peerComparabilityWarning: 'Summary peer cohort shares broad industry classification; sub-business model mix & exact reporting periods are not normalized.',
+      inputsUsed: {
+        epsUsed: effectiveEps,
+        epsBasis,
+        minPeerPe: peerStats.minMeaningfulPeerPe,
+        medianPeerPe: peerStats.medianPeerPe,
+        p75PeerPe: peerStats.p75PeerPe,
+        demandScalar: demandAdj,
+        peersCount: peerStats.meaningfulPeerCount,
+      },
       bearish: {
         price: bearPrice,
         pctVsIssue: fmtPct(bearPrice),
-        assumption: `Lower sector P/E discount (${(peerStats.minMeaningfulPeerPe * 0.9).toFixed(1)}x) or 12% weak-market discount.`,
+        assumption: `₹${effectiveEps} × ${(peerStats.minMeaningfulPeerPe * 0.9).toFixed(2)}x (${peerStats.minMeaningfulPeerPe}x low peer × 0.90 discount) or 12% weak-market discount.`,
       },
       base: {
         price: basePrice,
         pctVsIssue: fmtPct(basePrice),
-        assumption: `Median peer multiple (${peerStats.medianPeerPe}x) adjusted by ${demandAdj.toFixed(2)}x institutional demand factor.`,
+        assumption: `₹${effectiveEps} × ${peerStats.medianPeerPe}x median peer P/E × ${demandAdj.toFixed(2)}x demand scalar.`,
       },
       bullish: {
         price: bullPrice,
         pctVsIssue: fmtPct(bullPrice),
-        assumption: `75th percentile sector P/E (${peerStats.p75PeerPe}x) on strong listing demand.`,
+        assumption: `₹${effectiveEps} × ${peerStats.p75PeerPe}x (75th pct peer P/E) × ${Math.min(1.20, demandAdj + 0.05).toFixed(2)}x bull sentiment scalar.`,
       },
     },
   };
@@ -344,11 +368,15 @@ function computeFundamentalScore(verifiedRecord, peerStats, financialMetrics) {
   const awardedPoints = dimensions.reduce((sum, d) => sum + (d.score !== null ? d.score : 0), 0);
   const scorableMaxPoints = dimensions.reduce((sum, d) => sum + (d.score !== null ? d.maxPoints : 0), 0);
   const unscoredMaxPoints = 100 - scorableMaxPoints;
+  const normalizedFundamentalScore = scorableMaxPoints > 0
+    ? +((awardedPoints / scorableMaxPoints) * 100).toFixed(1)
+    : null;
 
   const hardGateFailed = verifiedRecord.reconciliation.hardGateFailed;
 
   return {
     fundamentalScore: hardGateFailed ? null : awardedPoints,
+    normalizedFundamentalScore: hardGateFailed ? null : normalizedFundamentalScore,
     scorableMaxPoints,
     unscoredMaxPoints,
     coveragePctOfPoints: scorableMaxPoints,
@@ -454,28 +482,42 @@ function computeListingScore(verifiedRecord, peerStats) {
 }
 
 /**
- * Deterministic Red-Flag & Risk Scoring Engine (0..100).
+ * Deterministic 9-Category Institutional Red-Flag & Risk Taxonomy (0..100) + Risk Coverage %.
+ * Never emits "Zero risk" when RHP cash flow or governance/litigation schedules are unextracted.
  */
 function computeRiskEvaluation(verifiedRecord, peerStats, financialMetrics) {
   const flags = [];
   const dte = verifiedRecord.ratiosAndValuation.debtToEquity.value;
+  const interimDte = verifiedRecord.ratiosAndValuation.interimDebtToEquity?.value;
+  const borrowingChangeCr = verifiedRecord.ratiosAndValuation.borrowingChangeCr;
   const freshPct = verifiedRecord.pricingAndDates.freshIssuePct.value;
   const ofsPct = verifiedRecord.pricingAndDates.ofsPct.value;
+  const issueSizeCr = verifiedRecord.pricingAndDates.issueSizeCr.value;
+  const minRetailAmt = verifiedRecord.pricingAndDates.minRetailAmount.value;
   const cfo = verifiedRecord.financials.cashFlow.cfoLatestFyCr.value;
   const latestPat = verifiedRecord.financials.fullFiscalYears[0]?.patCr.value;
   const postEps = verifiedRecord.ratiosAndValuation.postIpoEps.value;
   const promPost = verifiedRecord.structureAndGovernance.promoterPostPct.value;
+  const objects = verifiedRecord.structureAndGovernance.objectsOfIssue || [];
+  const aboutText = String(verifiedRecord.structureAndGovernance.aboutSummary || '');
 
+  // Track which risk categories were deterministically inspectable vs unextracted
+  const evaluatedCategories = new Set();
+
+  // 1. Governance / Reconciliation
+  evaluatedCategories.add('Reconciliation_Integrity');
   if (verifiedRecord.reconciliation.conflicts.some(c => c.severity === 'critical')) {
     flags.push({
       severity: 'Critical',
       category: 'Governance',
       title: 'Critical Financial Reconciliation Conflict',
-      detail: 'One or more reported RHP/exchange tables contradict each other (e.g. mixed accounting basis or Fresh+OFS size mismatch).',
+      detail: 'Reported RHP/exchange tables contradict each other (mixed accounting basis or Fresh+OFS size mismatch).',
       evidenceIds: ['EV_ISSUE_SIZE_CR'],
     });
   }
 
+  // 2. Earnings & Cash Conversion Quality
+  evaluatedCategories.add('Cash_Conversion');
   if (postEps !== null && postEps <= 0) {
     flags.push({
       severity: 'High',
@@ -486,7 +528,15 @@ function computeRiskEvaluation(verifiedRecord, peerStats, financialMetrics) {
     });
   }
 
-  if (cfo !== null && latestPat !== null && latestPat > 0 && cfo < latestPat * 0.35) {
+  if (cfo === null) {
+    flags.push({
+      severity: 'Medium',
+      category: 'Financial',
+      title: 'Cash Conversion Unverified (CFO / FCF Not Extracted)',
+      detail: 'Operating Cash Flow and Free Cash Flow are not present in summary financials; reported profitability cannot yet be verified against cash generation.',
+      evidenceIds: ['EV_CF_CFO'],
+    });
+  } else if (latestPat !== null && latestPat > 0 && cfo < latestPat * 0.35) {
     flags.push({
       severity: 'High',
       category: 'Financial',
@@ -496,6 +546,39 @@ function computeRiskEvaluation(verifiedRecord, peerStats, financialMetrics) {
     });
   }
 
+  // 3. Leverage & Interim Debt Movement
+  evaluatedCategories.add('Financial_Leverage');
+  if (dte !== null && dte >= 1.5) {
+    flags.push({
+      severity: 'High',
+      category: 'Financial',
+      title: 'High Pre-IPO Leverage (>= 1.5x Debt/Equity)',
+      detail: `FY Debt/Equity ratio stands at ${dte}x${interimDte != null ? ` (latest interim ${interimDte}x)` : ''}.`,
+      evidenceIds: ['EV_KPI_DE'],
+    });
+  } else if (dte !== null && dte >= 1.0) {
+    flags.push({
+      severity: 'Medium',
+      category: 'Financial',
+      title: 'Elevated Pre-IPO Leverage (>= 1.0x Debt/Equity)',
+      detail: `FY Debt/Equity sits at ${dte}x${interimDte != null ? ` and interim Debt/Equity at ${interimDte}x` : ''}, heightening interest-servicing sensitivity until debt repayment is completed.`,
+      evidenceIds: ['EV_KPI_DE', ...(interimDte != null ? ['EV_KPI_INTERIM_DE'] : [])],
+    });
+  }
+
+  evaluatedCategories.add('Borrowing_Trend');
+  if (borrowingChangeCr !== null && borrowingChangeCr > 1.0) {
+    flags.push({
+      severity: 'Medium',
+      category: 'Financial',
+      title: `Rising Interim Borrowings (+₹${borrowingChangeCr} Cr)`,
+      detail: `Total borrowings increased by ₹${borrowingChangeCr} Cr between latest FY balance sheet and interim stub period.`,
+      evidenceIds: ['EV_KPI_INTERIM_DE'],
+    });
+  }
+
+  // 4. Controlled Peer Valuation & Comparability
+  evaluatedCategories.add('Valuation_Peer');
   if (peerStats.valuationPremiumPct !== null && peerStats.valuationPremiumPct > 40) {
     flags.push({
       severity: 'High',
@@ -504,8 +587,18 @@ function computeRiskEvaluation(verifiedRecord, peerStats, financialMetrics) {
       detail: `Priced at ${peerStats.valuationPremiumPct}% premium over sector median P/E (${peerStats.medianPeerPe}x).`,
       evidenceIds: ['EV_VAL_POST_PE'],
     });
+  } else if (peerStats.valuationPremiumPct !== null && peerStats.valuationPremiumPct > 15) {
+    flags.push({
+      severity: 'Medium',
+      category: 'Valuation',
+      title: 'Valuation Priced at Moderate Premium to Peers',
+      detail: `Audited FY P/E trades ${peerStats.valuationPremiumPct}% above peer median (${peerStats.medianPeerPe}x).`,
+      evidenceIds: ['EV_VAL_POST_PE'],
+    });
   }
 
+  // 5. IPO Structure & Proceeds Usage (OFS exits & heavy loan paydown)
+  evaluatedCategories.add('IPO_Structure');
   if (ofsPct !== null && ofsPct >= 75) {
     flags.push({
       severity: 'Medium',
@@ -516,16 +609,57 @@ function computeRiskEvaluation(verifiedRecord, peerStats, financialMetrics) {
     });
   }
 
-  if (dte !== null && dte > 1.2) {
+  const loanRepayAmt = objects
+    .filter(o => /repay|pre-?payment|loan|debt|borrowing/i.test(o.object || ''))
+    .reduce((s, o) => s + (o.amountCr || 0), 0);
+  if (issueSizeCr > 0 && loanRepayAmt > 0 && (loanRepayAmt / issueSizeCr) >= 0.25) {
+    const pct = ((loanRepayAmt / issueSizeCr) * 100).toFixed(1);
     flags.push({
-      severity: 'Medium',
-      category: 'Financial',
-      title: 'Elevated Pre-IPO Leverage',
-      detail: `Debt/Equity ratio stands at ${dte}x prior to IPO proceeds.`,
-      evidenceIds: ['EV_KPI_DE'],
+      severity: 'Low',
+      category: 'IPO_Structure',
+      title: `Meaningful Share Earmarked for Debt Repayment (${pct}% Gross Issue)`,
+      detail: `₹${loanRepayAmt} Cr (${pct}% of ₹${issueSizeCr} Cr gross issue) is allocated to repaying existing borrowings rather than greenfield expansion.`,
+      evidenceIds: objects.filter(o => /repay|pre-?payment|loan|debt/i.test(o.object || '')).map(o => o.evidenceId),
     });
   }
 
+  // 6. Business Revenue Contraction / Operating Concentration
+  evaluatedCategories.add('Operating_Footprint');
+  if (financialMetrics.revYoY1 !== null && financialMetrics.revYoY1 < 0) {
+    flags.push({
+      severity: 'High',
+      category: 'Business',
+      title: 'Top-Line Income Contraction',
+      detail: `Latest full fiscal year total income declined by ${Math.abs(financialMetrics.revYoY1)}% YoY.`,
+      evidenceIds: [verifiedRecord.financials.fullFiscalYears[0]?.totalIncomeCr.evidenceId].filter(Boolean),
+    });
+  }
+
+  // Single-region / young incorporation / takeover / bed concentration detection from RHP business text
+  const recentIncMatch = aboutText.match(/incorporated\s+(?:on|in)\s+[^.,]*(202[4-9])/i);
+  if (recentIncMatch) {
+    flags.push({
+      severity: 'Medium',
+      category: 'Business',
+      title: `Limited Corporate Operating History (Incorporated ${recentIncMatch[1]})`,
+      detail: `Present corporate entity was incorporated in ${recentIncMatch[1]}; historical financials before conversion/takeover are not directly comparable.`,
+      evidenceIds: ['EV_RHP_BUSINESS_PROFILE'].filter(id => id in verifiedRecord.evidenceMap),
+    });
+  }
+
+  const unitMatch = aboutText.match(/two\s+hospital|150-bed|50-bed|single\s+facility|regional|bhilwara|shahpura|rajasthan/i);
+  if (unitMatch) {
+    flags.push({
+      severity: 'Medium',
+      category: 'Business',
+      title: 'Geographic & Asset Concentration Risk',
+      detail: 'Operations are concentrated across a small number of regional facilities, increasing sensitivity to local demand, key talent retention, and regional competition.',
+      evidenceIds: ['EV_RHP_BUSINESS_PROFILE'].filter(id => id in verifiedRecord.evidenceMap),
+    });
+  }
+
+  // 7. Promoter Holding & Liquidity Ticket Size
+  evaluatedCategories.add('Promoter_And_Liquidity');
   if (promPost !== null && promPost < 35) {
     flags.push({
       severity: 'Medium',
@@ -536,22 +670,27 @@ function computeRiskEvaluation(verifiedRecord, peerStats, financialMetrics) {
     });
   }
 
-  if (financialMetrics.revYoY1 !== null && financialMetrics.revYoY1 < 0) {
+  if (verifiedRecord.meta.segment === 'SME' && minRetailAmt !== null && minRetailAmt >= 200000) {
     flags.push({
-      severity: 'High',
-      category: 'Business',
-      title: 'Top-Line Revenue Contraction',
-      detail: `Latest full fiscal year revenue declined by ${Math.abs(financialMetrics.revYoY1)}% YoY.`,
-      evidenceIds: [verifiedRecord.financials.fullFiscalYears[0]?.totalIncomeCr.evidenceId].filter(Boolean),
+      severity: 'Low',
+      category: 'Market',
+      title: `High SME Minimum Retail Ticket (₹${minRetailAmt.toLocaleString('en-IN')})`,
+      detail: 'SME board lot rules require higher capital outlay per application, reducing post-listing market depth and liquidity compared to Mainboard.',
+      evidenceIds: ['EV_MIN_INVESTMENT'],
     });
   }
 
+  // 8 & 9. Unextracted RHP Legal / Litigation & Related-Party Leases (Tracked honestly into coverage!)
+  const totalRiskCategories = 9; // Governance/Litigation + Related-Party Leases not in summary HTML -> 7/9 evaluated
+  const evaluatedCount = evaluatedCategories.size;
+  const riskCoveragePct = Math.round((evaluatedCount / totalRiskCategories) * 100);
+
   if (verifiedRecord.reconciliation.missingDisclosures.length >= 3) {
     flags.push({
-      severity: 'Low',
+      severity: 'Medium',
       category: 'Governance',
-      title: 'Incomplete Public Summary Disclosures',
-      detail: `${verifiedRecord.reconciliation.missingDisclosures.length} standard institutional checks (e.g., cash flow or peer cohort) missing from structured feed.`,
+      title: 'Litigation, Related-Party & Tax Schedules Unextracted',
+      detail: 'RHP legal proceedings, promoter lease agreements, and tax disputes are not present in summary feeds; independent RHP check required before investing.',
       evidenceIds: [],
     });
   }
@@ -560,7 +699,107 @@ function computeRiskEvaluation(verifiedRecord, peerStats, financialMetrics) {
   const riskScore = Math.min(100, flags.reduce((s, f) => s + (weights[f.severity] || 0), 0));
   const criticalRiskOverride = flags.some(f => f.severity === 'Critical');
 
-  return { riskScore, criticalRiskOverride, flags };
+  return {
+    riskScore,
+    riskCoveragePct,
+    evaluatedRiskCategories: evaluatedCount,
+    totalRiskCategories,
+    criticalRiskOverride,
+    flags,
+  };
+}
+
+/**
+ * Computes completely deterministic Listing vs Long-Term Horizon Verdicts (Zero LLM override!).
+ */
+function computeDeterministicVerdict({ verifiedRecord, fundamentalEval, listingEval, riskEval, listingScenarios, peerStats }) {
+  const hardGate = verifiedRecord.reconciliation.hardGateFailed;
+  const subState = verifiedRecord.liveMarket.subscriptionState;
+  const totalSub = verifiedRecord.liveMarket.subscriptions.total.value;
+  const qibSub = verifiedRecord.liveMarket.subscriptions.qib.value;
+  const normFund = fundamentalEval.normalizedFundamentalScore;
+  const hasCashFlow = verifiedRecord.financials.cashFlow.cfoLatestFyCr.value !== null;
+  const basePct = listingScenarios.fundamentalScenarios?.base?.pctVsIssue ?? null;
+  const gmpPct = verifiedRecord.liveMarket.gmp.gmpPct.value;
+  const premPct = peerStats.valuationPremiumPct;
+
+  if (hardGate || normFund === null) {
+    return {
+      fundamentalVerdict: 'Insufficient Data',
+      listingVerdict: 'Insufficient Data',
+      listingHorizonDecision: 'Insufficient Verified Data',
+      longTermHorizonDecision: 'Insufficient Verified Data',
+      recommendedAction: 'Insufficient Verified Data – No Recommendation',
+      rationaleSummary: 'Critical underlying financial statements or pricing disclosures failed verification.',
+    };
+  }
+
+  // 1. Long-Term Investment Verdict (strictly excludes GMP & demand hype)
+  const highRisksCount = (riskEval.flags || []).filter(f => f.severity === 'High' || f.severity === 'Critical').length;
+  let fundamentalVerdict = 'Neutral';
+  let longTermHorizonDecision = 'Selective / Neutral';
+  if (riskEval.criticalRiskOverride || highRisksCount >= 2 || riskEval.riskScore >= 75 || normFund < 45) {
+    fundamentalVerdict = 'High Risk';
+    longTermHorizonDecision = 'Caution / Avoid Long-Term';
+  } else if (normFund >= 78 && riskEval.riskScore <= 30 && hasCashFlow && (premPct === null || premPct <= 15)) {
+    fundamentalVerdict = 'Strongly Attractive';
+    longTermHorizonDecision = 'Attractive for Long-Term (3–5 Yrs)';
+  } else if (normFund >= 65 && riskEval.riskScore < 75) {
+    fundamentalVerdict = 'Attractive';
+    longTermHorizonDecision = hasCashFlow
+      ? 'Constructive (Verify Valuation & Growth Sustainability)'
+      : 'Selective (Verify Missing Cash Flow & RHP Litigation First)';
+  }
+
+  // 2. Listing Horizon Verdict (driven by verified institutional/total bids & peer valuation cushion, capped GMP)
+  let listingVerdict = 'Uncertain / Neutral';
+  let listingHorizonDecision = 'Neutral / Watch Closing Bids';
+
+  if (subState === 'unavailable' || subState === 'awaiting_bids' || totalSub === null || totalSub < 1.0) {
+    listingVerdict = (gmpPct != null && gmpPct >= 25) ? 'Moderate Sentiment' : 'Uncertain / Neutral';
+    listingHorizonDecision = 'Cautious — Weak/Pending Institutional & Overall Subscription';
+  } else if ((qibSub >= 15 || totalSub >= 25) && (basePct === null || basePct >= 0) && (listingEval.listingScore ?? 0) >= 65) {
+    listingVerdict = 'Strong Listing Sentiment';
+    listingHorizonDecision = 'Favourable Listing Momentum';
+  } else if (totalSub >= 5 && (basePct === null || basePct > -10)) {
+    listingVerdict = 'Moderate Sentiment';
+    listingHorizonDecision = 'Moderate Listing Sentiment — Watch QIB Final Close';
+  } else if (basePct !== null && basePct < -5 && totalSub < 3) {
+    listingVerdict = 'Discount Risk';
+    listingHorizonDecision = 'Elevated Listing Discount Risk';
+  }
+
+  // 3. Authoritative Recommended Action (never blindly says Strong Apply when Base Scenario < Issue or CFO missing)
+  let recommendedAction = 'Neutral / Selective';
+  if (riskEval.criticalRiskOverride || normFund < 45 || (fundamentalVerdict === 'High Risk' && (listingEval.listingScore ?? 0) < 40)) {
+    recommendedAction = 'Avoid (High Risk)';
+  } else if (
+    fundamentalVerdict === 'Strongly Attractive' &&
+    listingVerdict === 'Strong Listing Sentiment' &&
+    hasCashFlow &&
+    riskEval.riskScore <= 25
+  ) {
+    recommendedAction = 'Strong Apply';
+  } else if (
+    (fundamentalVerdict === 'Attractive' || fundamentalVerdict === 'Strongly Attractive') &&
+    hasCashFlow &&
+    (listingVerdict === 'Strong Listing Sentiment' || listingVerdict === 'Moderate Sentiment') &&
+    (basePct === null || basePct >= 0)
+  ) {
+    recommendedAction = 'Apply (Long-Term + Listing)';
+  } else if (listingVerdict === 'Strong Listing Sentiment' && normFund >= 50) {
+    recommendedAction = 'Apply (Listing Only)';
+  } else {
+    recommendedAction = 'Neutral / Selective';
+  }
+
+  return {
+    fundamentalVerdict,
+    listingVerdict,
+    listingHorizonDecision,
+    longTermHorizonDecision,
+    recommendedAction,
+  };
 }
 
 /**
@@ -576,6 +815,7 @@ function analyzeIpoDeterministically(verifiedRecord, options = {}) {
 
   const revYoY1 = yoyGrowth(fy0?.totalIncomeCr.value, fy1?.totalIncomeCr.value);
   const revYoY0 = yoyGrowth(fy1?.totalIncomeCr.value, fy2?.totalIncomeCr.value);
+  const opRevYoY1 = yoyGrowth(fy0?.revenueFromOperationsCr?.value, fy1?.revenueFromOperationsCr?.value);
   const patYoY1 = yoyGrowth(fy0?.patCr.value, fy1?.patCr.value);
   const derivedEbitdaMargin = (fy0?.ebitdaCr.value != null && fy0?.totalIncomeCr.value > 0)
     ? +((fy0.ebitdaCr.value / fy0.totalIncomeCr.value) * 100).toFixed(2)
@@ -589,9 +829,15 @@ function analyzeIpoDeterministically(verifiedRecord, options = {}) {
 
   const financialMetrics = {
     revYoY1,
+    totalIncomeYoY1: revYoY1,
+    operatingRevenueYoY1: opRevYoY1,
+    topLineGrowthBasis: opRevYoY1 !== null ? 'Revenue from Operations' : 'Total Income (Includes Other Income)',
     revYoY0,
     patYoY1,
     derivedEbitdaMargin,
+    marginBasis: verifiedRecord.ratiosAndValuation.ebitdaMarginPct.value != null
+      ? 'Reported RHP KPI (Operating Revenue / Total Income basis)'
+      : 'Derived on Total Income',
     stubRunRateDropPct,
     hasStubWarning: stubRunRateDropPct !== null && stubRunRateDropPct > 20,
   };
@@ -606,8 +852,16 @@ function analyzeIpoDeterministically(verifiedRecord, options = {}) {
   const listingEval = computeListingScore(verifiedRecord, peerStats);
   const riskEval = computeRiskEvaluation(verifiedRecord, peerStats, financialMetrics);
   const listingScenarios = computeListingScenarios(verifiedRecord, peerStats);
+  const deterministicVerdict = computeDeterministicVerdict({
+    verifiedRecord,
+    fundamentalEval,
+    listingEval,
+    riskEval,
+    listingScenarios,
+    peerStats,
+  });
 
-  // Mechanism-aware SEBI allotment across Retail, sHNI, bHNI
+  // Mechanism-aware SEBI allotment across Retail / SME Individual, sHNI, bHNI / SME NII
   const subsMap = verifiedRecord.liveMarket.subscriptions;
   const allotment = computeMechanismAwareAllotment({
     segment: verifiedRecord.meta.segment,
@@ -620,9 +874,10 @@ function analyzeIpoDeterministically(verifiedRecord, options = {}) {
       nii: subsMap.nii.value,
     },
     reservations: verifiedRecord.structureAndGovernance.reservations,
-    liveSubscriptionTable: [
-      { category: 'Retail', applications: subsMap.retailApplications.value },
-    ],
+    liveSubscriptionTable: verifiedRecord.liveMarket.liveSubscriptionTable?.length
+      ? verifiedRecord.liveMarket.liveSubscriptionTable
+      : [{ category: 'Retail', applications: subsMap.retailApplications.value }],
+    lotSizeTable: verifiedRecord.structureAndGovernance.lotSizeTable,
   });
 
   // Objective weighting for comparative priority score
@@ -650,8 +905,10 @@ function analyzeIpoDeterministically(verifiedRecord, options = {}) {
     objective,
     financialMetrics,
     peerStats,
+    deterministicVerdict,
     scores: {
       fundamentalScore: fundamentalEval.fundamentalScore,
+      normalizedFundamentalScore: fundamentalEval.normalizedFundamentalScore,
       scorableMaxPoints: fundamentalEval.scorableMaxPoints,
       unscoredMaxPoints: fundamentalEval.unscoredMaxPoints,
       fundamentalBreakdown: fundamentalEval.dimensions,
@@ -659,6 +916,9 @@ function analyzeIpoDeterministically(verifiedRecord, options = {}) {
       listingSubscriptionStatus: listingEval.subscriptionStatus,
       listingBreakdown: listingEval.dimensions,
       riskScore: riskEval.riskScore,
+      riskCoveragePct: riskEval.riskCoveragePct,
+      evaluatedRiskCategories: riskEval.evaluatedRiskCategories,
+      totalRiskCategories: riskEval.totalRiskCategories,
       combinedScore,
     },
     criticalRiskOverride: riskEval.criticalRiskOverride,
@@ -677,4 +937,5 @@ module.exports = {
   computeFundamentalScore,
   computeListingScore,
   computeRiskEvaluation,
+  computeDeterministicVerdict,
 };

@@ -117,27 +117,59 @@ function verifyEvidenceClaims(parsedReport, verifiedRecord, deterministicResult)
   const sanitized = JSON.parse(JSON.stringify(parsedReport));
   sanitized.citedEvidenceIds = Array.from(allCited).filter(id => Object.prototype.hasOwnProperty.call(evidenceMap, id));
 
-  // Enforce deterministic Verdict Integrity Rules
-  const hasCriticalRisk = deterministicResult.criticalRiskOverride ||
-    sanitized.riskAssessments.some(r => r.severity === 'Critical');
-  const fScore = deterministicResult.scores.fundamentalScore;
-  const evStatus = verifiedRecord.dataConfidence.evidenceStatus;
+  // Consistency Guard: reject contradictory factual claims (zero bids when sub > 0, zero risk when riskScore > 0)
+  const narrativeBlob = [
+    ...(sanitized.executiveSummary || []).map(x => x.statement),
+    sanitized.demandAndGmpInterpretation?.subscriptionTakeaway,
+    sanitized.demandAndGmpInterpretation?.gmpCaveatAndContext,
+    sanitized.horizonVerdicts?.forListingTraders,
+  ].filter(Boolean).join(' ');
 
-  if (evStatus === 'Insufficient Data' || verifiedRecord.reconciliation.hardGateFailed) {
-    sanitized.horizonVerdicts.fundamentalVerdict = 'Insufficient Data';
-    sanitized.horizonVerdicts.recommendedAction = 'Insufficient Verified Data – No Recommendation';
-  } else if (hasCriticalRisk || (fScore !== null && fScore < 40)) {
-    if (sanitized.horizonVerdicts.recommendedAction === 'Strong Apply' || sanitized.horizonVerdicts.recommendedAction === 'Apply (Long-Term + Listing)') {
-      sanitized.horizonVerdicts.recommendedAction = 'Avoid (High Risk)';
-    }
-    if (sanitized.horizonVerdicts.fundamentalVerdict === 'Strongly Attractive' || sanitized.horizonVerdicts.fundamentalVerdict === 'Attractive') {
-      sanitized.horizonVerdicts.fundamentalVerdict = 'High Risk';
-    }
-  } else if (fScore !== null && fScore < 55) {
-    if (sanitized.horizonVerdicts.recommendedAction === 'Strong Apply') {
-      sanitized.horizonVerdicts.recommendedAction = 'Neutral / Selective';
+  const totalSubVal = verifiedRecord.liveMarket?.subscriptions?.total?.value;
+  if (totalSubVal !== null && totalSubVal > 0 && /\b(zero bids|0x subscription|no subscription bids)\b/i.test(narrativeBlob)) {
+    unsupportedClaims.push('CONTRADICTION:Claimed_Zero_Bids_When_Total_Subscription_Positive');
+  }
+  if (deterministicResult.scores?.riskScore > 0 && /\b(zero risk|no risk factors identified)\b/i.test(narrativeBlob)) {
+    unsupportedClaims.push('CONTRADICTION:Claimed_Zero_Risk_When_Risks_Exist');
+  }
+
+  // Authoritative Deterministic Backend Verdicts (LLM prose explains; backend strictly owns decision labels)
+  const authVerdict = deterministicResult.deterministicVerdict;
+  if (authVerdict) {
+    sanitized.horizonVerdicts.fundamentalVerdict = authVerdict.fundamentalVerdict;
+    sanitized.horizonVerdicts.listingVerdict = authVerdict.listingVerdict;
+    sanitized.horizonVerdicts.recommendedAction = authVerdict.recommendedAction;
+  } else {
+    const hasCriticalRisk = deterministicResult.criticalRiskOverride ||
+      sanitized.riskAssessments.some(r => r.severity === 'Critical');
+    const fScore = deterministicResult.scores.fundamentalScore;
+    const evStatus = verifiedRecord.dataConfidence.evidenceStatus;
+
+    if (evStatus === 'Insufficient Data' || verifiedRecord.reconciliation.hardGateFailed) {
+      sanitized.horizonVerdicts.fundamentalVerdict = 'Insufficient Data';
+      sanitized.horizonVerdicts.recommendedAction = 'Insufficient Verified Data – No Recommendation';
+    } else if (hasCriticalRisk || (fScore !== null && fScore < 40)) {
+      if (sanitized.horizonVerdicts.recommendedAction === 'Strong Apply' || sanitized.horizonVerdicts.recommendedAction === 'Apply (Long-Term + Listing)') {
+        sanitized.horizonVerdicts.recommendedAction = 'Avoid (High Risk)';
+      }
+      if (sanitized.horizonVerdicts.fundamentalVerdict === 'Strongly Attractive' || sanitized.horizonVerdicts.fundamentalVerdict === 'Attractive') {
+        sanitized.horizonVerdicts.fundamentalVerdict = 'High Risk';
+      }
+    } else if (fScore !== null && fScore < 55) {
+      if (sanitized.horizonVerdicts.recommendedAction === 'Strong Apply') {
+        sanitized.horizonVerdicts.recommendedAction = 'Neutral / Selective';
+      }
     }
   }
+
+  // Merge deterministic risks alongside LLM risk assessments so critical/medium deterministic flags never vanish
+  const mergedRisks = [...(deterministicResult.deterministicRisks || [])];
+  for (const r of (sanitized.riskAssessments || [])) {
+    if (!mergedRisks.some(m => m.title.toLowerCase() === r.title.toLowerCase())) {
+      mergedRisks.push(r);
+    }
+  }
+  sanitized.riskAssessments = mergedRisks;
 
   return {
     valid: unsupportedClaims.length === 0,
@@ -250,20 +282,26 @@ function buildFinalResponsePayload({
       cacheLayer: cacheLayer || 'none',
     },
     verdict: {
-      shouldApply: narrative.horizonVerdicts.recommendedAction,
-      fundamentalVerdict: narrative.horizonVerdicts.fundamentalVerdict,
-      listingVerdict: narrative.horizonVerdicts.listingVerdict,
+      shouldApply: deterministicResult.deterministicVerdict?.recommendedAction || narrative.horizonVerdicts.recommendedAction,
+      fundamentalVerdict: deterministicResult.deterministicVerdict?.fundamentalVerdict || narrative.horizonVerdicts.fundamentalVerdict,
+      listingVerdict: deterministicResult.deterministicVerdict?.listingVerdict || narrative.horizonVerdicts.listingVerdict,
+      listingHorizonDecision: deterministicResult.deterministicVerdict?.listingHorizonDecision || null,
+      longTermHorizonDecision: deterministicResult.deterministicVerdict?.longTermHorizonDecision || null,
       forListingTraders: narrative.horizonVerdicts.forListingTraders,
       forLongTermInvestors: narrative.horizonVerdicts.forLongTermInvestors,
       criticalRiskOverride: deterministicResult.criticalRiskOverride,
     },
     scores: {
       fundamentalScore: deterministicResult.scores.fundamentalScore,
+      normalizedFundamentalScore: deterministicResult.scores.normalizedFundamentalScore,
       scorableMaxPoints: deterministicResult.scores.scorableMaxPoints,
       unscoredMaxPoints: deterministicResult.scores.unscoredMaxPoints,
       listingScore: deterministicResult.scores.listingScore,
       listingSubscriptionStatus: deterministicResult.scores.listingSubscriptionStatus,
       riskScore: deterministicResult.scores.riskScore,
+      riskCoveragePct: deterministicResult.scores.riskCoveragePct,
+      evaluatedRiskCategories: deterministicResult.scores.evaluatedRiskCategories,
+      totalRiskCategories: deterministicResult.scores.totalRiskCategories,
       combinedScore: deterministicResult.scores.combinedScore,
       fundamentalBreakdown: deterministicResult.scores.fundamentalBreakdown,
       listingBreakdown: deterministicResult.scores.listingBreakdown,
@@ -277,6 +315,7 @@ function buildFinalResponsePayload({
       passedChecks: verifiedRecord.reconciliation.passedChecks,
       conflicts: verifiedRecord.reconciliation.conflicts,
       missingDisclosures: verifiedRecord.reconciliation.missingDisclosures,
+      missingDisclosuresStructured: verifiedRecord.reconciliation.missingDisclosuresStructured || [],
     },
     executiveSummary: narrative.executiveSummary,
     fundamentalAssessment: narrative.fundamentalAssessment,
@@ -311,11 +350,21 @@ function buildFinalResponsePayload({
       lotSize: verifiedRecord.pricingAndDates.lotSize,
       minRetailAmount: verifiedRecord.pricingAndDates.minRetailAmount,
       issueSizeCr: verifiedRecord.pricingAndDates.issueSizeCr,
+      freshIssueCr: verifiedRecord.pricingAndDates.freshIssueCr,
+      ofsCr: verifiedRecord.pricingAndDates.ofsCr,
       freshIssuePct: verifiedRecord.pricingAndDates.freshIssuePct,
       ofsPct: verifiedRecord.pricingAndDates.ofsPct,
+      postIssueMarketCapCr: verifiedRecord.pricingAndDates.postIssueMarketCapCr,
+      fyPostIpoPe: verifiedRecord.ratiosAndValuation.fyPostIpoPe,
+      annualizedInterimPe: verifiedRecord.ratiosAndValuation.annualizedInterimPe,
+      debtToEquity: verifiedRecord.ratiosAndValuation.debtToEquity,
+      interimDebtToEquity: verifiedRecord.ratiosAndValuation.interimDebtToEquity,
+      borrowingChangeCr: verifiedRecord.ratiosAndValuation.borrowingChangeCr,
       promoterPrePct: verifiedRecord.structureAndGovernance.promoterPrePct,
       promoterPostPct: verifiedRecord.structureAndGovernance.promoterPostPct,
       objectsOfIssue: verifiedRecord.structureAndGovernance.objectsOfIssue,
+      objectsSpecifiedTotalCr: verifiedRecord.structureAndGovernance.objectsSpecifiedTotalCr,
+      objectsUnallocatedRemainderCr: verifiedRecord.structureAndGovernance.objectsUnallocatedRemainderCr,
       openDate: verifiedRecord.pricingAndDates.openDate,
       closeDate: verifiedRecord.pricingAndDates.closeDate,
       listingDate: verifiedRecord.pricingAndDates.listingDate,
@@ -345,7 +394,7 @@ async function invokeLlmNarrative(verifiedRecord, deterministicResult, deps = {}
       jsonSchema: IPO_REPORT_STRICT_SCHEMA,
       schemaName: 'tatvarth_ipo_research_report',
       temperature: 0.15,
-      maxTokens: 6000,
+      maxTokens: 3800,
       timeout: 30000,
       skipBudgeting: true,
     });

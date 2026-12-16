@@ -216,21 +216,21 @@ function makeValidLlmResponse({ citedIds = ['EV_PRICE_UPPER', 'EV_FIN_PAT_31_MAR
 }
 
 async function runSuite() {
-  console.log('\n🧪 Running Tatvarth IPO AI Analyst E2E & Adversarial Suite (18 Cases)...\n');
+  console.log('\n🧪 Running Tatvarth IPO AI Analyst E2E & Adversarial Suite (20 Cases)...\n');
   let passed = 0;
   const check = (num, title, fn) => {
     try {
       const res = fn();
       if (res && typeof res.then === 'function') {
         return res.then(() => {
-          console.log(`  ✅ [${num}/18] ${title}`);
+          console.log(`  ✅ [${num}/20] ${title}`);
           passed++;
         });
       }
-      console.log(`  ✅ [${num}/18] ${title}`);
+      console.log(`  ✅ [${num}/20] ${title}`);
       passed++;
     } catch (err) {
-      console.error(`  ❌ [${num}/18] ${title} FAILED:`, err.message);
+      console.error(`  ❌ [${num}/20] ${title} FAILED:`, err.message);
       throw err;
     }
   };
@@ -327,14 +327,14 @@ async function runSuite() {
   });
 
   // Case 7: REC_01 Issue Split failure & REC_03 P/E drift recalculation
-  await check(7, 'Reconciliation Engine flags Fresh+OFS mismatch (REC_01) & recalculates drifting P/E (REC_03)', async () => {
+  await check(7, 'Reconciliation Engine flags Fresh+OFS mismatch (REC_01) & separates FY P/E vs drifting reported P/E (REC_03)', async () => {
     const { deps } = buildMockSources({ issueSizeCr: 400, freshIssueCr: 100, ofsCr: 100, postEps: 10, postPe: 45 });
     const l1 = await resolveVerifiedIpo({ companyName: 'Apex Precision Gears Ltd' }, deps);
     const c1 = l1.verifiedRecord.reconciliation.conflicts.find(c => c.field === 'REC_01_ISSUE_SPLIT');
     const c3 = l1.verifiedRecord.reconciliation.conflicts.find(c => c.field === 'REC_03_PE_MATH');
     assert.ok(c1 && c1.severity === 'critical');
     assert.ok(c3);
-    assert.strictEqual(l1.verifiedRecord.ratiosAndValuation.postIpoPe.value, 20); // Upper 200 / EPS 10
+    assert.strictEqual(l1.verifiedRecord.ratiosAndValuation.fyPostIpoPe.value, 29.47); // Post MCap 1120 / FY PAT 38
   });
 
   // Case 8: REC_04 Subscription Cross-Check favors NSE Official Bid Book
@@ -566,7 +566,139 @@ async function runSuite() {
     assert.ok(wL2.scores.riskScore > cL2.scores.riskScore);
   });
 
-  console.log(`\n🎉 ALL ${passed}/18 ADVERSARIAL & GOLDEN DATASET TESTS PASSED!\n`);
+  // Case 19: Gold-Standard Dasra Healthcare Audit Regression (Live Bug Fixes Verification)
+  await check(19, 'Dasra Audit Regression: fixes dash-to-zero sub bug, FY vs Interim P/E split, Gross % & non-zero Risk', async () => {
+    const dasraDeps = {
+      skipDb: true,
+      fetchNseCatalog: async () => [],
+      fetchNseDetail: async () => null,
+      fetchChittorgarhDir: async () => ({
+        entries: [{
+          name: 'Dasra Healthcare',
+          url: 'https://www.chittorgarh.com/ipo/dasra-healthcare-ipo/2185/',
+          category: 'SME',
+          listingAt: 'NSE SME',
+          freshCr: 69.08,
+          ofsCr: null,
+          totalCr: 72.75,
+        }],
+      }),
+      fetchGmpFeed: async () => ({
+        data: [{
+          company_name: 'Dasra Healthcare',
+          nse_symbol: 'DASRA',
+          listing_exch: 'NSE SME',
+          tab_status: 'CT',
+          issue_price: 194,
+          lot_size: 600,
+          gmp: 25,
+          subscriptions: { total: '-', qib: '-', nii: '-', retail: '-' }, // Previously triggered 0x bug!
+        }],
+      }),
+      fetchChittorgarhFund: async () => ({
+        success: true,
+        fundamentals: {
+          chittorgarhId: '2185',
+          issueDetails: {
+            priceBand: '₹184 to ₹194',
+            marketCapUpper: '₹221.72 Cr',
+            faceValue: '₹10 per share',
+            saleType: 'Fresh capital only',
+            listingAt: 'NSE SME',
+            postIssueShares: '1,14,28,800 shares',
+          },
+          structure: { totalCr: 72.75, freshCr: 69.08, freshPct: 100, ofsCr: null, ofsPct: 0 },
+          about: {
+            summary: [
+              'Incorporated on March 27, 2024, operates 150-bed multi-speciality Krishna Hospital in Bhilwara and 50-bed hospital in Shahpura, Rajasthan.',
+            ],
+            strengths: ['Hub-and-spoke healthcare operations'],
+          },
+          financials: {
+            periods: ['30 Sep 2026', '31 Mar 2026', '31 Mar 2025', '31 Mar 2024'],
+            rows: [
+              { metric: 'Total Income', values: ['36.03', '62.39', '51.13', ''] },
+              { metric: 'Profit After Tax', values: ['8.51', '15.22', '11.29', ''] },
+              { metric: 'EBITDA', values: ['15.91', '26.80', '18.92', '18.59'] },
+              { metric: 'NET Worth', values: ['44.11', '35.59', '20.37', '2.94'] },
+              { metric: 'Total Borrowing', values: ['46.40', '40.99', '24.39', '0.00'] },
+            ],
+          },
+          kpis: {
+            periods: ['Sep 30, 2026', 'Mar 31, 2026'],
+            highlights: { roe: 42.77, debtToEquity: 1.16, patMargin: 24.46, ebitdaMargin: 43.05 },
+          },
+          valuation: {
+            preIpo: { eps: '19.83', pe: '9.78', marketCap: '₹148.97 Cr.' },
+            postIpo: { eps: '14.90', pe: '13.02', marketCap: '₹221.72 Cr.' },
+          },
+          shareholding: { promoterPre: '100%', promoterPost: '67.19%', publicPre: '-', publicPost: '32.81%' },
+          objectsOfIssue: [
+            { object: 'Purchase of capital equipment', amountCr: 11.80 },
+            { object: 'Renovation of existing hospital', amountCr: 10.28 },
+            { object: 'Working capital', amountCr: 6.00 },
+            { object: 'Pre-payment / repayment of Bank Loans', amountCr: 26.00 },
+          ],
+          lotSizeTable: [
+            { application: 'Individual investors (IND) (Min)', lots: '2', shares: '1200', amount: '₹2,32,800' },
+          ],
+          liveSubscriptionTable: [
+            { category: 'QIB (Ex Anchor)', subscriptionX: '3.76', sharesOffered: '37,800', sharesBidFor: '1,42,200', totalApplications: '2' },
+            { category: 'Individual Investor', subscriptionX: '0.24', sharesOffered: '25,80,000', sharesBidFor: '6,12,000', totalApplications: '510' },
+            { category: 'Total', subscriptionX: '0.43', sharesOffered: '35,61,000', sharesBidFor: '15,36,600', totalApplications: '634' },
+          ],
+          peers: [
+            { company: 'Credent Connect', peRatio: '13.58', issuePrice: '189', listingGainPct: '99.50' },
+            { company: 'Pramodini Medicare', peRatio: '11.34', issuePrice: '118', listingGainPct: '3.09' },
+          ],
+        },
+      }),
+    };
+
+    const l1 = await resolveVerifiedIpo({ companyName: 'Dasra Healthcare' }, dasraDeps);
+    assert.strictEqual(l1.ok, true);
+    const vr = l1.verifiedRecord;
+    // 1. Live Subscription MUST NOT collapse to 0 because igSubs had '-'!
+    assert.strictEqual(vr.liveMarket.subscriptions.qib.value, 3.76);
+    assert.strictEqual(vr.liveMarket.subscriptions.retail.value, 0.24);
+    assert.strictEqual(vr.liveMarket.subscriptions.total.value, 0.43);
+    // 2. FY P/E (14.57x) separated cleanly from Annualised Interim P/E (13.03x)!
+    assert.strictEqual(vr.ratiosAndValuation.fyPostIpoPe.value, 14.57);
+    assert.strictEqual(vr.ratiosAndValuation.annualizedInterimPe.value, 13.03);
+    // 3. Gross Issue Objects percentages exact against ₹72.75 Cr!
+    assert.strictEqual(vr.structureAndGovernance.objectsOfIssue[0].pctOfGrossIssue, 16.22);
+    assert.strictEqual(vr.structureAndGovernance.objectsOfIssue[3].pctOfGrossIssue, 35.74);
+    // 4. Latest Interim Debt/Equity computed cleanly!
+    assert.strictEqual(vr.ratiosAndValuation.interimDebtToEquity.value, 1.05);
+    assert.strictEqual(vr.ratiosAndValuation.borrowingChangeCr, 5.41);
+    // 5. Data confidence calibrated realistically (never 96-98/100 when CFO missing)
+    assert.ok(vr.dataConfidence.confidenceScore <= 82, `Confidence too inflated: ${vr.dataConfidence.confidenceScore}`);
+    assert.strictEqual(vr.dataConfidence.evidenceStatus, 'Partially Verified');
+
+    const l2 = analyzeIpoDeterministically(vr);
+    // 6. Non-zero Risk Severity Index catching D/E>=1.0, rising debt, missing CFO, recent inc 2024, geography & SME min ₹2.32L!
+    assert.ok(l2.scores.riskScore >= 40, `Expected non-zero substantial risk score, got ${l2.scores.riskScore}`);
+    assert.ok(l2.deterministicRisks.length >= 4);
+    // 7. Normalized fundamental score computed alongside raw 88 max points
+    assert.strictEqual(l2.scores.scorableMaxPoints, 88);
+    assert.ok(l2.scores.normalizedFundamentalScore > l2.scores.fundamentalScore);
+    // 8. SME Allotment uses Min 2 Lots (₹2,32,800) terminology
+    assert.ok(l2.allotment.retail.category.includes('Min 2 Lots'));
+  });
+
+  // Case 20: Consistency Validator rejects LLM hallucinated 'zero bids' when subscription > 0
+  await check(20, 'verifyEvidenceClaims rejects contradictory "zero bids" claim when real totalSub > 0', async () => {
+    const { deps } = buildMockSources({ nseTotal: 14.5 });
+    const l1 = await resolveVerifiedIpo({ companyName: 'Apex Precision Gears Ltd' }, deps);
+    const l2 = analyzeIpoDeterministically(l1.verifiedRecord);
+    const contradictoryJson = JSON.parse(makeValidLlmResponse());
+    contradictoryJson.executiveSummary[0].statement = 'All subscription buckets show zero bids so far.';
+    const checkRes = verifyEvidenceClaims(contradictoryJson, l1.verifiedRecord, l2);
+    assert.strictEqual(checkRes.valid, false);
+    assert.ok(checkRes.unsupportedClaims.some(c => c.includes('Claimed_Zero_Bids')));
+  });
+
+  console.log(`\n🎉 ALL ${passed}/20 ADVERSARIAL & AUDIT REGRESSION TESTS PASSED!\n`);
 }
 
 runSuite().catch(err => {

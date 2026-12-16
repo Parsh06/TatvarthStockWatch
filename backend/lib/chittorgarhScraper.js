@@ -390,8 +390,8 @@ function parseChittorgarhHtml(html, dirEntry = {}) {
       aboutParagraphs.push(txt);
     }
   });
-  // Keep top 2 concise paragraphs so UI never becomes a wall of text
-  const summary = aboutParagraphs.slice(0, 2);
+  // Keep top 3 concise paragraphs so takeover history / capacity context stays intact
+  const summary = aboutParagraphs.slice(0, 3);
 
   const strengths = [];
   $('#about-company-section ul li').each((_, li) => {
@@ -410,6 +410,7 @@ function parseChittorgarhHtml(html, dirEntry = {}) {
   let shareholding = null;
   let objectsOfIssue = [];
   let reservations = [];
+  let lotSizeTable = [];
   let liveSubscriptionTable = [];
   let totalApplications = null;
   let peers = [];
@@ -613,6 +614,16 @@ function parseChittorgarhHtml(html, dirEntry = {}) {
         };
       });
     }
+
+    // Table J: IPO Lot Size Breakdown (Application | Lots | Shares | Amount)
+    else if (hJoined.includes('application') && hJoined.includes('lots') && hJoined.includes('shares')) {
+      lotSizeTable = rows.map(r => ({
+        application: r[0],
+        lots: r[1] || '-',
+        shares: r[2] || '-',
+        amount: r[3] || '-',
+      }));
+    }
   });
 
   // 5. Registrar & Lead Manager extraction
@@ -688,6 +699,7 @@ function parseChittorgarhHtml(html, dirEntry = {}) {
     shareholding,
     objectsOfIssue,
     reservations,
+    lotSizeTable,
     liveSubscriptionTable,
     totalApplications,
     peers,
