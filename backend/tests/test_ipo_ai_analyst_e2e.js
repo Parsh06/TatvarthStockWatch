@@ -742,8 +742,8 @@ async function runSuite() {
     assert.ok(titles.includes('EV OEM Production Cyclicality'));
   });
 
-  // Case 22: Verify invokeLlmNarrative passes maxTokens >= 8192 & reasoningEffort='low' so gpt-oss-120b never truncates
-  await check(22, 'analyzeIpo passes maxTokens=8192 and reasoningEffort=low to Groq gpt-oss models', async () => {
+  // Case 22: Verify invokeLlmNarrative passes maxTokens >= 3500 & reasoningEffort='low' within free-tier TPM budget
+  await check(22, 'analyzeIpo passes maxTokens=3600 and reasoningEffort=low to Groq gpt-oss models', async () => {
     _memCache.clear();
     const { deps } = buildMockSources();
     let capturedOpts = null;
@@ -755,7 +755,7 @@ async function runSuite() {
       },
     });
     assert.strictEqual(res.statusCode, 200);
-    assert.ok(capturedOpts.maxTokens >= 8192);
+    assert.ok(capturedOpts.maxTokens >= 3500 && capturedOpts.maxTokens <= 4096);
     assert.strictEqual(capturedOpts.reasoningEffort, 'low');
     assert.ok(res.payload.companyProfile && res.payload.pricingAndStructure.faceValue);
     assert.ok(res.payload.executiveSummary[0].role === 'verdict_rationale');

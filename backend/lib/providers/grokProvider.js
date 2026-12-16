@@ -76,8 +76,11 @@ async function callGroqModel(apiKey, modelName, prompt, timeout = 15000, options
   const t0 = Date.now();
   try {
     const isGptOss = modelName.includes('gpt-oss');
-    const defaultMax = options.jsonSchema ? (isGptOss ? 8192 : 5500) : (modelName.includes('qwen') ? 1600 : 2800);
-    const maxTokens = options.maxTokens || defaultMax;
+    const isQwen = modelName.includes('qwen');
+    // Respect free-tier OTPM/TPM limits across models (qwen caps 1000 OTPM; gpt-oss uses reasoning+content inside max_completion_tokens)
+    let maxTokens = options.maxTokens || (isGptOss ? 3500 : (isQwen ? 950 : 2800));
+    if (isQwen && maxTokens > 950) maxTokens = 950;
+    if (isGptOss && maxTokens > 4096 && options.reasoningEffort === 'low') maxTokens = 4096;
     const messages = [];
     if (options.systemPrompt) {
       messages.push({ role: 'system', content: options.systemPrompt });

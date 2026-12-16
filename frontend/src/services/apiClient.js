@@ -52,12 +52,34 @@ export function isWorkerRoute(path) {
 }
 
 // ── Circuit Breaker & Health State ─────────────────────────────────────────────
+const VERCEL_HEALTH_CACHE_KEY = 'sw_vercel_health_v1'
+const VERCEL_PROBE_INTERVAL_MS = 300000 // Probe at most once every 5 minutes across session
+const VERCEL_COOLDOWN_MS = 180000 // 3 min backoff on hard failure
+const VERCEL_REQUEST_TIMEOUT_MS = 6500 // 6.5s timeout on Vercel to guarantee sub-second failover
+
 let isVercelHealthy = false
 let lastVercelProbe = 0
 let isProbingVercel = false
-const VERCEL_PROBE_INTERVAL_MS = 60000 // Probe at most once per 60s
-const VERCEL_COOLDOWN_MS = 120000 // 2 min backoff on hard failure
-const VERCEL_REQUEST_TIMEOUT_MS = 6500 // 6.5s timeout on Vercel to guarantee sub-second failover
+
+try {
+  if (typeof sessionStorage !== 'undefined') {
+    const saved = JSON.parse(sessionStorage.getItem(VERCEL_HEALTH_CACHE_KEY) || 'null')
+    if (saved && typeof saved.healthy === 'boolean' && typeof saved.ts === 'number') {
+      isVercelHealthy = saved.healthy
+      lastVercelProbe = saved.ts
+    }
+  }
+} catch {}
+
+function saveVercelProbeState(healthy, ts = Date.now()) {
+  isVercelHealthy = healthy
+  lastVercelProbe = ts
+  try {
+    if (typeof sessionStorage !== 'undefined') {
+      sessionStorage.setItem(VERCEL_HEALTH_CACHE_KEY, JSON.stringify({ healthy, ts }))
+    }
+  } catch {}
+}
 
 /**
  * Silent non-blocking probe for Vercel Serverless health.
@@ -73,7 +95,7 @@ export async function probeVercelHealth(force = false) {
   try {
     const controller = new AbortController()
     const timeoutId = setTimeout(() => controller.abort(), 4000)
-    const res = await fetch(`${VERCEL_BASE_URL}/api/health`, {
+    const res = await fetch(`${VERCEL_BASE_URL}/api/health?ping=1`, {
       method: 'GET',
       signal: controller.signal,
       headers: { Accept: 'application/json' },
@@ -86,14 +108,14 @@ export async function probeVercelHealth(force = false) {
         if (!isVercelHealthy) {
           console.info('[Hybrid Architecture] Vercel Serverless Gateway verified ONLINE. Elevating to primary client API host.')
         }
-        isVercelHealthy = true
+        saveVercelProbeState(true)
         return true
       }
     }
-    isVercelHealthy = false
+    saveVercelProbeState(false)
     return false
   } catch {
-    isVercelHealthy = false
+    saveVercelProbeState(false)
     return false
   } finally {
     isProbingVercel = false
@@ -207,8 +229,10 @@ export async function apiClient(url, options = {}) {
     ...(options.headers || {}),
   }
 
-  const token = await getToken()
-  if (token) headers['Authorization'] = `Bearer ${token}`
+  if (!options.skipAuth) {
+    const token = await getToken()
+    if (token) headers['Authorization'] = `Bearer ${token}`
+  }
 
   // 1. If absolute URL was passed, fetch directly
   if (!url.startsWith('/')) {

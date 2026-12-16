@@ -18,6 +18,7 @@ module.exports = function (verifyToken) {
 
   // ── GET /api/plans (Public) ─────────────────────────────────────────────────
   router.get('/', (req, res) => {
+    res.setHeader('Cache-Control', 'public, max-age=300, s-maxage=3600, stale-while-revalidate=86400');
     res.json({
       success: true,
       plans: [

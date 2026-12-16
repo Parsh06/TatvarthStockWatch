@@ -7,6 +7,7 @@ import { auth } from '../../services/firebase'
 import PageTransition from '../Common/PageTransition'
 import Loader, { Spinner } from '../Common/Loader'
 import { normalizeBseData, normalizeNseData } from '../../utils/normalizeGainersLosers'
+import { isIndianMarketActiveIST, isPageVisible } from '../../utils/marketHours'
 
 import { useScrollPreserver } from '../../hooks/useScrollPreserver'
 
@@ -171,14 +172,15 @@ export default function GainersLosersPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [exchange, type, nseCategory])
 
-  // Polling every 60 seconds with user interaction awareness
+  // Market-aware polling every 90s while visible during trading hours (paused off-market)
   useEffect(() => {
     const interval = setInterval(() => {
+      if (!isPageVisible() || !isIndianMarketActiveIST()) return
       // If user is actively hovering or scrolling, defer silent update to next tick
       if (!isInteractingRef.current) {
         fetchData(false)
       }
-    }, 60000)
+    }, 90000)
     return () => clearInterval(interval)
   }, [exchange, type, nseCategory, isInteractingRef])
 

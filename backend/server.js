@@ -48,7 +48,6 @@ const { requireAdmin }              = require('./middleware/requireAdmin');
 const { requestIdMiddleware }       = require('./utils/requestId');
 const { stripClientUserParams }     = require('./middleware/authorization');
 const { globalRateLimiter }         = require('./middleware/rateLimiter');
-const { runUserManualTrigger }      = require('./services/cronService');
 
 const app  = express();
 const PORT = process.env.PORT || 3000;
@@ -154,23 +153,31 @@ app.use(compression({
 // ── Global Rate Limiter ───────────────────────────────────────────────────────
 app.use(globalRateLimiter);
 
-// ── Domain Route Modules ──────────────────────────────────────────────────────
-app.use('/api/health',        require('./routes/healthRoutes'));
-app.use('/api/cron',          require('./routes/cronRoutes'));
-app.use('/api/announcements', require('./routes/announcementRoutes'));
-app.use('/api/announcements', require('./routes/analyzeRoute')(verifyToken));
-app.use('/api/watchlist',     require('./routes/watchlistRoutes'));
-app.use('/api/prefs',         require('./routes/prefRoutes'));
-app.use('/api/push',          require('./routes/pushRoutes'));
-app.use('/api/alerts',        require('./routes/alertRoutes'));
-app.use('/api/dashboard',     require('./routes/dashboardRoutes'));
-app.use('/api/ipo',           require('./routes/ipoVerificationRoutes')(verifyToken));
-app.use('/api/bse',           require('./routes/bseRoutes')(verifyToken));
-app.use('/api/nse',           require('./routes/nseRoutes')(verifyToken));
-app.use('/api/market',        require('./routes/marketRoutes')(verifyToken));
-app.use('/api/admin',         require('./routes/adminRoutes')(verifyToken, requireAdmin));
-app.use('/api/baskets',       require('./routes/basketRoutes'));
-app.use('/api/plans',         require('./routes/planRoutes')(verifyToken));
+// ── Domain Route Modules (Lazy-loaded on cold boot to slash Vercel Fluid CPU) ─
+function lazyRoute(loader) {
+  let router = null;
+  return (req, res, next) => {
+    if (!router) router = loader();
+    return router(req, res, next);
+  };
+}
+
+app.use('/api/health',        lazyRoute(() => require('./routes/healthRoutes')));
+app.use('/api/cron',          lazyRoute(() => require('./routes/cronRoutes')));
+app.use('/api/announcements', lazyRoute(() => require('./routes/announcementRoutes')));
+app.use('/api/announcements', lazyRoute(() => require('./routes/analyzeRoute')(verifyToken)));
+app.use('/api/watchlist',     lazyRoute(() => require('./routes/watchlistRoutes')));
+app.use('/api/prefs',         lazyRoute(() => require('./routes/prefRoutes')));
+app.use('/api/push',          lazyRoute(() => require('./routes/pushRoutes')));
+app.use('/api/alerts',        lazyRoute(() => require('./routes/alertRoutes')));
+app.use('/api/dashboard',     lazyRoute(() => require('./routes/dashboardRoutes')));
+app.use('/api/ipo',           lazyRoute(() => require('./routes/ipoVerificationRoutes')(verifyToken)));
+app.use('/api/bse',           lazyRoute(() => require('./routes/bseRoutes')(verifyToken)));
+app.use('/api/nse',           lazyRoute(() => require('./routes/nseRoutes')(verifyToken)));
+app.use('/api/market',        lazyRoute(() => require('./routes/marketRoutes')(verifyToken)));
+app.use('/api/admin',         lazyRoute(() => require('./routes/adminRoutes')(verifyToken, requireAdmin)));
+app.use('/api/baskets',       lazyRoute(() => require('./routes/basketRoutes')));
+app.use('/api/plans',         lazyRoute(() => require('./routes/planRoutes')(verifyToken)));
 
 // ── Root & Runtime Diagnostic Endpoints ────────────────────────────────────────
 app.get('/', (req, res) => {
@@ -422,6 +429,7 @@ app.post('/api/auth/resend-approval-notification', verifyToken, async (req, res)
 // User-authenticated manual data refresh
 app.post('/api/trigger', verifyToken, async (req, res) => {
   try {
+    const { runUserManualTrigger } = require('./services/cronService');
     const stats = await runUserManualTrigger();
     res.json(stats);
   } catch (e) {

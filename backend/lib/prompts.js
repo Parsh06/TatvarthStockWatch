@@ -705,10 +705,11 @@ function buildIpoAnalysisPrompt(verifiedRecord, deterministicResult, retryFeedba
   return prompt;
 }
 
-// Numbers in a string, ignoring dates, hyphenated date ranges, timestamps, and financial-year labels.
+// Numbers in a string, ignoring dates, fiscal-year spans (2023-24, FY24-26), timestamps, and FY labels.
 const numbersIn = (s) =>
   (String(s)
-    .replace(/\bFY\s?\d{2,4}(-\d{2})?\b/gi, ' ')
+    .replace(/\b(?:FY\s*)?(?:19|20)\d{2}\s*[-–—/]\s*(?:FY\s*)?\d{2,4}\b/gi, ' ')
+    .replace(/\bFY\s*\d{2,4}(?:\s*[-–—/]\s*(?:FY\s*)?\d{2,4})?\b/gi, ' ')
     .replace(/\b\d{4}-\d{2}-\d{2}\b/g, ' ')
     .replace(/\b\d{1,2}:\d{2}(\s*(AM|PM|IST))?\b/gi, ' ')
     .replace(/\b\d{1,2}(st|nd|rd|th)?(?:\s*[-–to]+\s*\d{1,2}(st|nd|rd|th)?)?[\s-]+(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*,?([\s-]+\d{4})?/gi, ' ')
@@ -779,18 +780,34 @@ function finalizeIpoReport(rawReply, verifiedRecord, deterministicResult) {
     const list = Array.isArray(evidenceIds) ? evidenceIds : [];
     const unknown = list.filter((id) => !available.has(id));
     if (unknown.length) errors.push(`${where}: unknown evidence IDs ${unknown.join(', ')}.`);
-    list.forEach((id) => cited.add(id));
     if (LEAKED_CODE.test(body)) errors.push(`${where}: remove IDs and code names from the text.`);
     if (ALLOTMENT_ODDS.test(body)) errors.push(`${where}: do not state allotment odds.`);
     const figures = numbersIn(body);
     if (figures.length && !list.length) errors.push(`${where}: figures need evidence IDs.`);
     const supported = [...shared, ...list.flatMap((id) => byId.get(id) || [])];
-    const isOneDecimalRoundMatch = (m, n) => {
+    const isMatch = (m, n) => {
+      if (Math.abs(m - n) < 0.005) return true;
       const mRounded1 = Math.round(m * 10) / 10;
       const nIsAtMostOneDec = Math.abs(n * 10 - Math.round(n * 10)) < 1e-6;
       return nIsAtMostOneDec && Math.abs(mRounded1 - n) < 0.001;
     };
-    const unsupported = figures.filter((n) => !supported.some((m) => Math.abs(m - n) < 0.005 || isOneDecimalRoundMatch(m, n)));
+    const unsupported = [];
+    for (const n of figures) {
+      if (supported.some((m) => isMatch(m, n))) continue;
+      // If the figure genuinely exists on a verified dossier EV_* field (never invented), auto-attach that EV_* ID
+      const matchingEvIds = [];
+      for (const [evId, nums] of byId.entries()) {
+        if (nums.some((m) => isMatch(m, n))) matchingEvIds.push(evId);
+      }
+      if (list.length > 0 && matchingEvIds.length >= 1 && matchingEvIds.length <= 2) {
+        for (const evId of matchingEvIds) {
+          if (!list.includes(evId)) list.push(evId);
+        }
+      } else {
+        unsupported.push(n);
+      }
+    }
+    list.forEach((id) => cited.add(id));
     if (unsupported.length) errors.push(`${where}: figures not supported by the cited IDs: ${unsupported.join(', ')}.`);
   };
 

@@ -73,7 +73,7 @@ export default function PublicBasketPage() {
       setLoading(true)
       setError(null)
       try {
-        const res = await apiClient.get(`/api/baskets/${encodeURIComponent(slug)}`)
+        const res = await apiClient.get(`/api/baskets/${encodeURIComponent(slug)}`, { skipAuth: true })
         if (res?.success && res.basket) {
           setBasket(res.basket)
         } else {

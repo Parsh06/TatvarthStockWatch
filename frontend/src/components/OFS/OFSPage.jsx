@@ -7,6 +7,7 @@ import {
 } from 'lucide-react';
 import clsx from 'clsx';
 import { apiClient } from '../../services/apiClient';
+import { isIpoBiddingHoursIST, isPageVisible } from '../../utils/marketHours';
 
 import PageTransition from '../Common/PageTransition';
 import Loader, { Spinner } from '../Common/Loader';
@@ -89,11 +90,11 @@ export default function OFSPage() {
     return () => clearInterval(clockInterval);
   }, []);
 
-  const fetchData = async (isBackground = false) => {
+  const fetchData = async (isBackground = false, forceManual = false) => {
     if (!isBackground) setLoading(true);
     setError(null);
     try {
-      const url = isBackground ? '/api/market/ofs' : '/api/market/ofs?refresh=true';
+      const url = forceManual ? '/api/market/ofs?refresh=true' : '/api/market/ofs';
       const res = await apiClient(url);
       if (res && Array.isArray(res.data)) {
         setOfsList(res.data);
@@ -119,8 +120,10 @@ export default function OFSPage() {
   useEffect(() => {
     fetchData();
     const intervalId = setInterval(() => {
-      fetchData(true);
-    }, 60000); // Background poll every 60s
+      if (isPageVisible() && isIpoBiddingHoursIST()) {
+        fetchData(true);
+      }
+    }, 180000); // 3 minutes during active bidding hours while visible
     return () => clearInterval(intervalId);
   }, []);
 
@@ -383,7 +386,7 @@ export default function OFSPage() {
           <div className="flex w-full xl:w-auto gap-2">
 
             <button
-              onClick={() => fetchData(false)}
+              onClick={() => fetchData(false, true)}
               disabled={loading}
               className="group flex-1 xl:flex-none inline-flex items-center justify-center gap-2 px-4 sm:px-5 py-2.5 rounded-2xl border border-border bg-black/5 dark:bg-white/55] hover:bg-white/[0.08] text-xs sm:text-sm font-bold text-textPrimary transition-all active:scale-[0.98] disabled:opacity-50"
             >

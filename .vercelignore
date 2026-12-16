@@ -1,0 +1,19 @@
+# Exclude non-backend assets from Vercel Serverless builds (frontend deploys via Firebase Hosting)
+.git
+.github
+.agents
+.vscode
+frontend
+backend/tests
+backend/.env
+backend/.env.local
+backend/.env.production
+Equity.csv
+*.md
+*.ps1
+*.bat
+*.sh
+firebase.json
+firestore.rules
+render.yaml
+.render_hook*

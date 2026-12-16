@@ -490,7 +490,7 @@ async function invokeLlmNarrative(verifiedRecord, deterministicResult, deps = {}
       jsonSchema: IPO_REPORT_STRICT_SCHEMA,
       schemaName: 'tatvarth_ipo_research_report',
       temperature: 0.15,
-      maxTokens: 8192,
+      maxTokens: 3600,
       reasoningEffort: 'low',
       timeout: 35000,
       skipBudgeting: true,

@@ -1,9 +1,11 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { fetchDashboardOverview } from '../services/dashboardService'
+import { isIndianMarketActiveIST, isPageVisible } from '../utils/marketHours'
 
 const DASHBOARD_CACHE_KEY = 'stockwatch:dashboard_overview'
-const AUTO_POLL_INTERVAL_MS = 60000 // 60 seconds background revalidation
-const MIN_REVALIDATE_GAP_MS = 25000 // Minimum 25s gap between visibility/focus revalidations
+const MARKET_POLL_INTERVAL_MS = 120000    // 2 minutes during live market hours
+const OFF_MARKET_POLL_INTERVAL_MS = 600000 // 10 minutes outside market hours
+const MIN_REVALIDATE_GAP_MS = 60000       // Minimum 60s gap between visibility/focus revalidations
 
 /**
  * useDashboardOverview
@@ -71,15 +73,17 @@ export function useDashboardOverview() {
     }
   }, [])
 
-  // Initial load + periodic 60s background revalidation + visibility/focus recovery
+  // Initial load + market-aware background revalidation + visibility/focus recovery
   useEffect(() => {
     load()
 
     const pollTimer = setInterval(() => {
-      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+      if (!isPageVisible()) return
+      const targetGap = isIndianMarketActiveIST() ? MARKET_POLL_INTERVAL_MS : OFF_MARKET_POLL_INTERVAL_MS
+      if (Date.now() - lastFetchTimeRef.current >= targetGap) {
         load(true, true) // Silent background refresh
       }
-    }, AUTO_POLL_INTERVAL_MS)
+    }, 60000)
 
     const handleVisibilityOrFocus = () => {
       if (typeof document !== 'undefined' && document.visibilityState === 'visible') {

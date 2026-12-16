@@ -8,6 +8,7 @@ import clsx from 'clsx';
 import { apiClient } from '../../services/apiClient';
 import { exportToXLSX } from '../../utils/csvParser';
 import { isValidListingDate } from '../../utils/ipoAllotmentMath';
+import { isIpoBiddingHoursIST, isPageVisible } from '../../utils/marketHours';
 import PageTransition from '../Common/PageTransition';
 import Loader, { Spinner } from '../Common/Loader';
 import IpoDetailModal from './IpoDetailModal';
@@ -133,8 +134,10 @@ export default function IPOGmpPage() {
   useEffect(() => {
     fetchData();
     const intervalId = setInterval(() => {
-      fetchData(true);
-    }, 60000);
+      if (isPageVisible() && isIpoBiddingHoursIST()) {
+        fetchData(true);
+      }
+    }, 180000); // 3 minutes during active bidding hours while visible
     return () => clearInterval(intervalId);
   }, [currentPage, debouncedSearch]);
 

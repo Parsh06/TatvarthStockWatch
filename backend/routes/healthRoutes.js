@@ -12,18 +12,25 @@ const { isConfigured, sendTelegramTest } = require('../lib/telegramNotifier');
  * System health & runtime diagnostic.
  */
 router.get('/', async (req, res) => {
-  let scriptCount = 0;
-  try {
-    const all = await Promise.race([
-      watchlistStore.getAllTrackedScripts(),
-      new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 1500)),
-    ]);
-    scriptCount = all ? all.length : 0;
-  } catch (e) {}
-
   const isVercel = Boolean(process.env.VERCEL || process.env.NOW_REGION);
   const isRender = Boolean(process.env.RENDER || process.env.RENDER_SERVICE_ID);
   const runtime = isVercel ? 'vercel' : (isRender ? 'render' : 'standalone');
+  const isFastPing = req.query.ping === '1' || req.query.fast === '1' || (isVercel && req.query.full !== 'true');
+
+  let scriptCount = 0;
+  if (!isFastPing) {
+    try {
+      const all = await Promise.race([
+        watchlistStore.getAllTrackedScripts(),
+        new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 1500)),
+      ]);
+      scriptCount = all ? all.length : 0;
+    } catch (e) {}
+  }
+
+  if (isFastPing) {
+    res.setHeader('Cache-Control', 'public, max-age=60, s-maxage=120, stale-while-revalidate=300');
+  }
 
   res.json({
     status: 'ok',

@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback, useMemo } from 'react'
 import { RefreshCw, AlertCircle, Search, Activity, TrendingUp, TrendingDown, BarChart2, Zap } from 'lucide-react'
 import clsx from 'clsx'
 import { apiClient } from '../../services/apiClient'
+import { isIndianMarketActiveIST, isPageVisible } from '../../utils/marketHours'
 import VolumeSpurtTable from './VolumeSpurtTable'
 import Loader, { Spinner } from '../Common/Loader'
 
@@ -65,8 +66,12 @@ export default function VolumeSpurtSection() {
 
   useEffect(() => {
     fetchData()
-    // Automatically fetch live volume spurt data every 60 seconds while viewing the page
-    const interval = setInterval(() => fetchData(true), 60000)
+    // Market-aware polling every 90s while visible during live market hours
+    const interval = setInterval(() => {
+      if (isPageVisible() && isIndianMarketActiveIST()) {
+        fetchData(true)
+      }
+    }, 90000)
     return () => clearInterval(interval)
   }, [fetchData])
 
