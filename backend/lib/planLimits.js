@@ -286,12 +286,99 @@ async function canExportData(uid) {
   };
 }
 
+/**
+ * Atomically reserves 1 AI analysis quota inside a Firestore transaction.
+ * Prevents concurrent race-condition bypasses on Basic tier.
+ * Returns { allowed, reserved, plan, usedToday, maxAllowed }.
+ */
+async function reserveAiQuota(uid) {
+  const { plan, limits, role } = await getUserPlan(uid);
+  if (role === 'admin' || limits.maxDailyAi === Infinity) {
+    return { allowed: true, reserved: false, plan, usedToday: 0, maxAllowed: Infinity };
+  }
+
+  const todayStr = getTodayDateIST();
+  const userRef = db.collection('users').doc(uid);
+
+  try {
+    const result = await db.runTransaction(async (tx) => {
+      const snap = await tx.get(userRef);
+      const data = snap.exists ? snap.data() : {};
+      const usage = data.dailyAiUsage || {};
+      const currentUsed = usage.date === todayStr ? Number(usage.count || 0) : 0;
+
+      if (currentUsed >= limits.maxDailyAi) {
+        return {
+          allowed: false,
+          reserved: false,
+          plan,
+          usedToday: currentUsed,
+          maxAllowed: limits.maxDailyAi,
+          resetsAt: 'Midnight IST',
+        };
+      }
+
+      tx.set(userRef, {
+        dailyAiUsage: {
+          date: todayStr,
+          count: currentUsed + 1,
+          lastUsedAt: admin.firestore.FieldValue.serverTimestamp(),
+        },
+      }, { merge: true });
+
+      return {
+        allowed: true,
+        reserved: true,
+        plan,
+        usedToday: currentUsed + 1,
+        maxAllowed: limits.maxDailyAi,
+      };
+    });
+
+    return result;
+  } catch (err) {
+    console.error(`[PlanLimits] Transaction reserveAiQuota error for ${uid}:`, err.message);
+    return { allowed: true, reserved: false, plan, usedToday: 0, maxAllowed: limits.maxDailyAi };
+  }
+}
+
+/**
+ * Rolls back a previously reserved AI quota unit if generation fails or hits Insufficient Data gate.
+ */
+async function refundAiQuota(uid) {
+  if (!uid) return false;
+  const todayStr = getTodayDateIST();
+  const userRef = db.collection('users').doc(uid);
+  try {
+    await db.runTransaction(async (tx) => {
+      const snap = await tx.get(userRef);
+      if (!snap.exists) return;
+      const usage = snap.data()?.dailyAiUsage || {};
+      if (usage.date === todayStr && Number(usage.count || 0) > 0) {
+        tx.set(userRef, {
+          dailyAiUsage: {
+            date: todayStr,
+            count: Number(usage.count) - 1,
+            lastRefundedAt: admin.firestore.FieldValue.serverTimestamp(),
+          },
+        }, { merge: true });
+      }
+    });
+    return true;
+  } catch (err) {
+    console.warn(`[PlanLimits] refundAiQuota warning for ${uid}:`, err.message);
+    return false;
+  }
+}
+
 module.exports = {
   PLAN_LIMITS,
   getTodayDateIST,
   getUserPlan,
   canAddToWatchlist,
   checkAndConsumeAiQuota,
+  reserveAiQuota,
+  refundAiQuota,
   canAddFamilyPan,
   canCreateBasket,
   canExportData,

@@ -6,6 +6,8 @@ const router = express.Router();
 const { getOrFetchSpurt } = require('../lib/spurtStore');
 const { fetchIpoGmpData } = require('../services/ipoService');
 const { fetchIpoFundamentals } = require('../lib/chittorgarhScraper');
+const { analyzeIpo } = require('../lib/ipoAiAnalyzer');
+const { reserveAiQuota, refundAiQuota } = require('../lib/planLimits');
 const { getLatestOfs, fetchOfsList, fetchOfsDetail } = require('../lib/ofsScraper');
 const { getLatestFiiDiiData } = require('../services/fiiDiiService');
 
@@ -99,6 +101,64 @@ module.exports = function marketRoutes(verifyToken) {
     } catch (err) {
       console.warn('[IPO Details Route] Graceful fallback:', err.message);
       res.json({ success: false, fundamentals: null, error: err.message });
+    }
+  });
+
+  // POST /api/market/ipo-analyze
+  // Zero-trust Institutional Evidence-Controlled IPO Research Analyst
+  // Strictly ignores browser financials, GMP, subscriptions, or PAN data.
+  router.post('/ipo-analyze', verifyToken, async (req, res) => {
+    const uid = req.uid;
+    let reservation = null;
+    try {
+      const { ipoId, symbol, companyName, exchangeHint, objective, forceRefresh } = req.body || {};
+      if (!companyName && !symbol && !ipoId) {
+        return res.status(400).json({
+          success: false,
+          error: 'MISSING_IDENTIFIER',
+          message: 'Please provide companyName, symbol, or ipoId.',
+        });
+      }
+
+      // Atomic daily AI quota reservation (no quota spent if identity check fails or hard gate triggers)
+      reservation = await reserveAiQuota(uid);
+      if (!reservation.allowed) {
+        return res.status(403).json({
+          success: false,
+          error: `Daily AI analysis quota reached (${reservation.usedToday}/${reservation.maxAllowed} used today on ${String(reservation.plan || 'basic').toUpperCase()} plan). Upgrade to Pro or Premium for unlimited real-time AI research reports.`,
+          code: 'PLAN_LIMIT_REACHED',
+          feature: 'ai_analysis',
+          plan: reservation.plan,
+          usedToday: reservation.usedToday,
+          maxAllowed: reservation.maxAllowed,
+        });
+      }
+
+      const result = await analyzeIpo({
+        ipoId,
+        symbol,
+        companyName,
+        exchangeHint,
+        objective,
+        forceRefresh: Boolean(forceRefresh),
+      });
+
+      if (result.quotaShouldRefund && reservation.reserved) {
+        await refundAiQuota(uid).catch(() => {});
+      }
+
+      res.setHeader('Cache-Control', 'private, no-cache, no-store, must-revalidate');
+      return res.status(result.statusCode || 200).json(result.payload);
+    } catch (err) {
+      if (reservation?.reserved) {
+        await refundAiQuota(uid).catch(() => {});
+      }
+      console.error('[IPO AI Analyze Error]:', err.message);
+      return res.status(500).json({
+        success: false,
+        error: 'INTERNAL_ANALYZER_ERROR',
+        message: 'Unable to complete institutional IPO research analysis.',
+      });
     }
   });
 

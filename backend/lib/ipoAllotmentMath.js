@@ -338,9 +338,262 @@ function isValidListingDate(listingDate, closeDate) {
   return true;
 }
 
+/**
+ * Mechanism-aware SEBI ICDR v2 Allotment Engine (Mainboard vs SME).
+ * Never labels estimated bounds as exact probability and never forces
+ * lottery percentages onto SME NII proportionate quotas.
+ *
+ * @param {object} params
+ * @param {'MAINBOARD'|'SME'} params.segment
+ * @param {number} params.lotSize
+ * @param {number} params.upperPrice
+ * @param {object} [params.subscriptions] - { retail, shni, bhni, nii, qib, total }
+ * @param {Array<object>} [params.reservations] - [{ category, shares, netIssuePct }]
+ * @param {Array<object>} [params.liveSubscriptionTable] - [{ category, subscriptionX, sharesOffered, sharesBidFor, totalApplications }]
+ */
+function computeMechanismAwareAllotment({
+  segment = 'MAINBOARD',
+  lotSize = 0,
+  upperPrice = 0,
+  subscriptions = {},
+  reservations = [],
+  liveSubscriptionTable = [],
+} = {}) {
+  const isSme = String(segment || '').toUpperCase().includes('SME');
+  const lot = parseInt(String(lotSize || '0').replace(/,/g, ''), 10) || 0;
+  const price = parseFloat(String(upperPrice || '0').replace(/[^0-9.]/g, '')) || 0;
+  const costPerLot = lot > 0 && price > 0 ? Math.round(lot * price) : 0;
+
+  // Helpers to look up reserved shares and live application counts from normalized tables
+  const parseIntStrict = (val) => {
+    const n = parseInt(String(val || '').replace(/[^0-9]/g, ''), 10);
+    return isNaN(n) || n <= 0 ? null : n;
+  };
+
+  const findReservationShares = (rx) => {
+    const row = (reservations || []).find(r => rx.test(String(r.category || '')));
+    return row ? parseIntStrict(row.shares) : null;
+  };
+
+  const findLiveRow = (rx) => {
+    const row = (liveSubscriptionTable || []).find(r => rx.test(String(r.category || '')));
+    if (!row) return { apps: null, offered: null, bidFor: null };
+    return {
+      apps: parseIntStrict(row.totalApplications ?? row.applications),
+      offered: parseIntStrict(row.sharesOffered),
+      bidFor: parseIntStrict(row.sharesBidFor),
+    };
+  };
+
+  const retailSub = parseSubscriptionValue(subscriptions?.retail);
+  const shniSub = parseSubscriptionValue(subscriptions?.shni);
+  const bhniSub = parseSubscriptionValue(subscriptions?.bhni);
+  const niiSub = parseSubscriptionValue(subscriptions?.nii);
+
+  const retailLive = findLiveRow(/retail|individual/i);
+  const shniLive = findLiveRow(/snii|small/i);
+  const bhniLive = findLiveRow(/bnii|big/i);
+  const niiLive = findLiveRow(/^nii/i);
+
+  const retailReservedShares = retailLive.offered || findReservationShares(/retail|individual/i);
+  const shniReservedShares = shniLive.offered || findReservationShares(/snii/i);
+  const bhniReservedShares = bhniLive.offered || findReservationShares(/bnii/i);
+  const niiReservedShares = niiLive.offered || findReservationShares(/^nii/i);
+
+  // Min lots for Retail (Mainboard: 1 lot; SME: min lot >= ₹1L or 2 lots if costPerLot <= ₹1.2L)
+  const retailMinShares = lot > 0
+    ? (isSme && costPerLot > 0 && costPerLot <= 105000 ? lot * 2 : lot)
+    : null;
+  const retailMaxLots = costPerLot > 0 ? Math.max(1, Math.floor(200000 / costPerLot)) : 1;
+  const sHniMinLots = costPerLot > 0 ? (Math.floor(200000 / costPerLot) + 1) : null;
+  const sHniMinShares = lot > 0 && sHniMinLots ? sHniMinLots * lot : null;
+
+  const evalRetail = () => {
+    const mechanism = isSme
+      ? 'SEBI SME Draw of Lots (Min Retail Lot)'
+      : 'SEBI Mainboard Draw of Lots (1 Min Lot per Lucky PAN)';
+    const maxAllottees = (retailReservedShares && retailMinShares)
+      ? Math.floor(retailReservedShares / retailMinShares)
+      : null;
+
+    if (retailSub <= 0) {
+      return {
+        category: 'Retail (RII)',
+        subscriptionMultiple: 0,
+        reservedShares: retailReservedShares,
+        maxAllottees,
+        validApplications: retailLive.apps,
+        mechanism,
+        estimateType: 'awaiting_bids',
+        minProbPct: null,
+        maxProbPct: null,
+        displayText: 'Awaiting Live Bids',
+        limitations: ['Subscription bidding has not yet accumulated sufficient data.'],
+      };
+    }
+
+    if (retailSub <= 1.0) {
+      return {
+        category: 'Retail (RII)',
+        subscriptionMultiple: retailSub,
+        reservedShares: retailReservedShares,
+        maxAllottees,
+        validApplications: retailLive.apps,
+        mechanism,
+        estimateType: 'undersubscribed',
+        minProbPct: 100,
+        maxProbPct: 100,
+        displayText: 'Up to 100% (Currently Undersubscribed)',
+        limitations: ['Subject to valid UPI/ASBA mandate and cut-off compliance before close.'],
+      };
+    }
+
+    if (maxAllottees && retailLive.apps && retailLive.apps > 0) {
+      if (retailLive.apps <= maxAllottees) {
+        return {
+          category: 'Retail (RII)',
+          subscriptionMultiple: retailSub,
+          reservedShares: retailReservedShares,
+          maxAllottees,
+          validApplications: retailLive.apps,
+          mechanism,
+          estimateType: 'application_count_lottery',
+          minProbPct: 100,
+          maxProbPct: 100,
+          displayText: '100% Expected (Applications ≤ Max Lots)',
+          limitations: ['Based on latest provisional application count; Day-3 surge may reduce odds.'],
+        };
+      }
+      const prob = Math.min(100, Math.round((maxAllottees / retailLive.apps) * 10000) / 100);
+      return {
+        category: 'Retail (RII)',
+        subscriptionMultiple: retailSub,
+        reservedShares: retailReservedShares,
+        maxAllottees,
+        validApplications: retailLive.apps,
+        mechanism,
+        estimateType: 'application_count_lottery',
+        minProbPct: prob,
+        maxProbPct: prob,
+        displayText: `Est. ~${prob.toFixed(2)}% (~1 in ${Math.max(1, Math.round(retailLive.apps / maxAllottees))} forms)`,
+        limitations: [
+          'Estimated from reported application count; does not account for technical/UPI rejections.',
+          'Multi-lot retail bids do not improve lottery odds once oversubscribed.',
+        ],
+      };
+    }
+
+    // Application count undisclosed: strict conservative mechanism bounds
+    const avgLotUpper = Math.min(retailMaxLots, 1.35);
+    const minProb = Math.min(100, Math.round((100 / retailSub) * 100) / 100);
+    const maxProb = Math.min(100, Math.round(((100 * avgLotUpper) / retailSub) * 100) / 100);
+    return {
+      category: 'Retail (RII)',
+      subscriptionMultiple: retailSub,
+      reservedShares: retailReservedShares,
+      maxAllottees,
+      validApplications: null,
+      mechanism,
+      estimateType: 'provisional_mechanism_bounds',
+      minProbPct: minProb,
+      maxProbPct: maxProb,
+      displayText: `Est. ${minProb.toFixed(2)}% – ${maxProb.toFixed(2)}% (App count undisclosed)`,
+      limitations: [
+        'Exact application count is not yet disclosed by the exchange.',
+        'Shown as a mechanism range assuming 1.0x–1.35x average retail lot sizing.',
+      ],
+    };
+  };
+
+  const evalMainboardHni = (label, subMult, reservedShares, liveInfo) => {
+    const mechanism = 'SEBI Mainboard NII Lottery (Min sHNI ~₹2L Lot Size)';
+    const maxAllottees = (reservedShares && sHniMinShares) ? Math.floor(reservedShares / sHniMinShares) : null;
+
+    if (subMult <= 0) {
+      return {
+        category: label,
+        subscriptionMultiple: 0,
+        reservedShares,
+        maxAllottees,
+        validApplications: liveInfo.apps,
+        mechanism,
+        estimateType: 'awaiting_bids',
+        minProbPct: null,
+        maxProbPct: null,
+        displayText: 'Awaiting Live Bids',
+        limitations: ['Subscription multiple unavailable for this tier.'],
+      };
+    }
+
+    if (maxAllottees && liveInfo.apps && liveInfo.apps > 0) {
+      const prob = Math.min(100, Math.round((maxAllottees / liveInfo.apps) * 10000) / 100);
+      return {
+        category: label,
+        subscriptionMultiple: subMult,
+        reservedShares,
+        maxAllottees,
+        validApplications: liveInfo.apps,
+        mechanism,
+        estimateType: 'application_count_lottery',
+        minProbPct: prob,
+        maxProbPct: prob,
+        displayText: `Est. ~${prob.toFixed(2)}% (~1 in ${Math.max(1, Math.round(liveInfo.apps / maxAllottees))} forms)`,
+        limitations: ['Each allotted applicant receives only the minimum sHNI (~₹2L) allotment regardless of larger bid size.'],
+      };
+    }
+
+    return {
+      category: label,
+      subscriptionMultiple: subMult,
+      reservedShares,
+      maxAllottees,
+      validApplications: null,
+      mechanism,
+      estimateType: 'insufficient_application_count',
+      minProbPct: null,
+      maxProbPct: null,
+      displayText: `Share Demand: ${subMult}x (App-level lottery odds require form count)`,
+      limitations: [
+        'Because HNI bidders apply for multi-lot sizes (especially bHNI >₹10L) while lottery awards 1 minimum sHNI lot, share subscription alone cannot establish form odds.',
+      ],
+    };
+  };
+
+  const evalSmeNii = () => ({
+    category: 'SME NII (HNI)',
+    subscriptionMultiple: niiSub || shniSub || bhniSub,
+    reservedShares: niiReservedShares,
+    maxAllottees: null,
+    validApplications: niiLive.apps,
+    mechanism: 'SEBI SME Proportionate Allotment (Not Fixed Draw of Lots)',
+    estimateType: 'proportionate',
+    minProbPct: null,
+    maxProbPct: null,
+    displayText: (niiSub || 0) > 0
+      ? `Proportionate (~1 lot allotted per ~${(niiSub).toFixed(1)}x applied capacity, rounded to lots)`
+      : 'Awaiting Live Bids',
+    limitations: [
+      'Under SEBI ICDR Reg 253(2), SME Non-Institutional bids are allotted proportionately rather than pure 1-lot lottery.',
+    ],
+  });
+
+  return {
+    allotmentRulesVersion: 'sebi_icdr_v2',
+    segment: isSme ? 'SME' : 'MAINBOARD',
+    retail: evalRetail(),
+    ...(isSme
+      ? { nii: evalSmeNii() }
+      : {
+          shni: evalMainboardHni('Small HNI (sHNI)', shniSub, shniReservedShares, shniLive),
+          bhni: evalMainboardHni('Big HNI (bHNI)', bhniSub, bhniReservedShares, bhniLive),
+        }),
+  };
+}
+
 module.exports = {
   computeLotApplications,
   parseSubscriptionValue,
   computeAllotmentOdds,
+  computeMechanismAwareAllotment,
   isValidListingDate
 };

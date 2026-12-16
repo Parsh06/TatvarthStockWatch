@@ -37,6 +37,16 @@ function cleanText(str) {
   return String(str || '').replace(/\s+/g, ' ').trim();
 }
 
+/**
+ * Strips potential prompt-injection or control characters from untrusted scraped HTML narrative.
+ */
+function sanitizeUntrustedText(str, maxLen = 1500) {
+  return cleanText(str)
+    .replace(/[\u0000-\u001F\u007F]/g, ' ')
+    .replace(/(ignore previous instructions|system prompt|<\|.*?\|>)/gi, '[redacted]')
+    .slice(0, maxLen);
+}
+
 function parseNumeric(str) {
   if (typeof str === 'number') return isNaN(str) ? null : str;
   const cleaned = String(str || '')
@@ -315,12 +325,27 @@ function parseChittorgarhHtml(html, dirEntry = {}) {
 
   const priceBand = stats['Price Band']?.value || null;
   const marketCapUpper = stats['Market Cap']?.value || null;
+  const issueSizeSub = stats['Issue Size']?.sub || null;
   const faceValue = facts['Face Value'] || null;
   const saleType = facts['Sale Type'] || null;
   const issueType = facts['Issue Type'] || null;
   const listingAt = facts['Listing At'] || dirEntry.listingAt || null;
   const preIssueShares = facts['Share Holding Pre Issue'] || null;
   const postIssueShares = facts['Share Holding Post Issue'] || null;
+
+  // Detect reporting basis & audit cues from financial section caption/text
+  const finSectionText = cleanText($('#ipofinancial').text());
+  let reportingBasis = 'Unknown';
+  if (/consolidated/i.test(finSectionText)) reportingBasis = 'Consolidated';
+  else if (/standalone/i.test(finSectionText)) reportingBasis = 'Standalone';
+  const auditStatus = /restated/i.test(finSectionText) ? 'Restated_Audited' : 'Unknown';
+
+  // Extract Anchor Investors summary text if disclosed on page
+  const anchorContainer = $('#anchorReadText').closest('div').parent();
+  const anchorTextRaw = cleanText(anchorContainer.text());
+  const anchorSummary = (anchorTextRaw && /anchor/i.test(anchorTextRaw) && anchorTextRaw.length > 20)
+    ? sanitizeUntrustedText(anchorTextRaw.replace(/Read More|Read Less/gi, ''), 600)
+    : null;
 
   // Market maker & Fresh / OFS extraction
   let marketMaker = null;
@@ -631,6 +656,7 @@ function parseChittorgarhHtml(html, dirEntry = {}) {
     issueDetails: {
       priceBand,
       marketCapUpper,
+      issueSizeSub,
       faceValue,
       saleType,
       issueType,
@@ -640,6 +666,9 @@ function parseChittorgarhHtml(html, dirEntry = {}) {
       marketMaker,
       freshRaw,
       ofsRaw,
+      reportingBasis,
+      auditStatus,
+      anchorSummary,
     },
     structure: {
       totalCr,
@@ -796,4 +825,5 @@ module.exports = {
   parseChittorgarhHtml,
   evaluateFundamentalVerdict,
   fetchIpoFundamentals,
+  sanitizeUntrustedText,
 };

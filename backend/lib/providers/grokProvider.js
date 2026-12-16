@@ -18,39 +18,88 @@
 const axios = require('axios');
 
 const GROQ_API_URL = 'https://api.groq.com/openai/v1/chat/completions';
+const GROQ_MODELS_URL = 'https://api.groq.com/openai/v1/models';
 
-// Groq model cascade — fast fallback
+// Groq model cascade — active verified models (deprecated Llama 3.x developer IDs removed)
 const GROQ_MODELS = [
-  'llama-3.3-70b-versatile',
-  'llama-3.1-8b-instant',
-  'openai/gpt-oss-120b',     // Deep reasoning, 131k context, generous token budget
-  'openai/gpt-oss-20b',      // Fast fallback, generous token budget
-  'qwen/qwen3.8-27b',        // Fast, strong reasoning
+  'openai/gpt-oss-120b',     // Primary: Deep reasoning, 131k context, strict json_schema support
+  'openai/gpt-oss-20b',      // Tier 2: Fast fallback, strict json_schema support
+  'qwen/qwen3.8-27b',        // Tier 3: Reasoning fallback
 ];
+
+let _verifiedGroqModelSet = null;
+let _modelsCheckedAt = 0;
+const MODELS_CHECK_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
+
+function getGroqApiKey() {
+  return process.env.GROQ_API_KEY || process.env.GROK_API_KEY || '';
+}
+
+/**
+ * Periodically verifies which configured GROQ_MODELS are currently active via Groq /v1/models.
+ */
+async function verifyGroqModelsAvailability(force = false) {
+  const apiKey = getGroqApiKey();
+  if (!apiKey) return [];
+  if (!force && _verifiedGroqModelSet && (Date.now() - _modelsCheckedAt) < MODELS_CHECK_TTL_MS) {
+    return GROQ_MODELS.filter(m => _verifiedGroqModelSet.has(m));
+  }
+  try {
+    const res = await axios.get(GROQ_MODELS_URL, {
+      headers: { 'Authorization': 'Bearer ' + apiKey },
+      timeout: 5000,
+    });
+    const ids = (res.data?.data || []).map(d => d.id).filter(Boolean);
+    if (ids.length > 0) {
+      _verifiedGroqModelSet = new Set(ids);
+      _modelsCheckedAt = Date.now();
+      return GROQ_MODELS.filter(m => _verifiedGroqModelSet.has(m));
+    }
+  } catch (err) {
+    console.warn('[GroqProvider] Models API verification skipped:', err.message);
+  }
+  return GROQ_MODELS;
+}
 
 /**
  * Calls a single Groq model via OpenAI-compatible API.
+ * Supports Groq Strict Structured Outputs (`json_schema` with `strict: true`) when provided.
  *
  * @param {string} apiKey      - Groq API key (gsk_...)
  * @param {string} modelName   - e.g. 'openai/gpt-oss-120b'
- * @param {string} prompt      - Full prompt text
- * @param {number} [timeout=12000] - Request timeout in ms
- * @returns {Promise<{ success: boolean, text?: string, model: string, rateLimited?: boolean, error?: string }>}
+ * @param {string} prompt      - User prompt text
+ * @param {number} [timeout=15000] - Request timeout in ms
+ * @param {object} [options]   - { systemPrompt, jsonSchema, schemaName, maxTokens, temperature }
+ * @returns {Promise<{ success: boolean, text?: string, model: string, requestId?: string, statusCode?: number, latencyMs: number, rateLimited?: boolean, fatalConfigOrSchema?: boolean, error?: string }>}
  */
-async function callGroqModel(apiKey, modelName, prompt, timeout = 12000) {
+async function callGroqModel(apiKey, modelName, prompt, timeout = 15000, options = {}) {
+  const t0 = Date.now();
   try {
-    const maxTokens = modelName.includes('qwen') ? 950 : 2048;
+    const defaultMax = options.jsonSchema ? 5500 : (modelName.includes('qwen') ? 1600 : 2800);
+    const maxTokens = options.maxTokens || defaultMax;
+    const messages = [];
+    if (options.systemPrompt) {
+      messages.push({ role: 'system', content: options.systemPrompt });
+    }
+    messages.push({ role: 'user', content: prompt });
+
+    const responseFormat = options.jsonSchema
+      ? {
+          type: 'json_schema',
+          json_schema: {
+            name: options.schemaName || 'structured_output',
+            strict: true,
+            schema: options.jsonSchema,
+          },
+        }
+      : { type: 'json_object' };
+
     const requestBody = {
       model: modelName,
-      messages: [
-        {
-          role: 'user',
-          content: prompt,
-        },
-      ],
-      response_format: { type: 'json_object' },
-      temperature: 0.2,
-      max_tokens: maxTokens,
+      messages,
+      response_format: responseFormat,
+      temperature: typeof options.temperature === 'number' ? options.temperature : 0.2,
+      max_completion_tokens: maxTokens,
     };
 
     const response = await axios.post(GROQ_API_URL, requestBody, {
@@ -62,20 +111,31 @@ async function callGroqModel(apiKey, modelName, prompt, timeout = 12000) {
     });
 
     const rawText = response.data?.choices?.[0]?.message?.content;
+    const latencyMs = Date.now() - t0;
+    const requestId = response.headers?.['x-request-id'] || response.data?.id || null;
+
     if (!rawText) {
-      return { success: false, model: modelName, error: 'Empty response from Groq' };
+      return { success: false, model: modelName, requestId, statusCode: response.status, latencyMs, error: 'Empty response from Groq' };
     }
 
-    return { success: true, text: rawText, model: modelName };
+    return { success: true, text: rawText, model: modelName, requestId, statusCode: response.status, latencyMs };
   } catch (err) {
+    const latencyMs = Date.now() - t0;
     const statusCode = err?.response?.status || err?.status;
+    const errCode = err?.response?.data?.error?.code;
     const errMsg = err?.response?.data?.error?.message || err?.message || 'Unknown error';
     const isRateLimited = statusCode === 429 || statusCode === 503;
+    // Allow json_validate_failed 400s to cascade to fallback models; block only auth errors or malformed request schemas
+    const isOutputValidationFail = statusCode === 400 && (errCode === 'json_validate_failed' || /failed to validate json/i.test(errMsg));
+    const fatalConfigOrSchema = statusCode === 401 || statusCode === 403 || (statusCode === 400 && !isOutputValidationFail);
 
     return {
       success: false,
       model: modelName,
+      statusCode,
+      latencyMs,
       rateLimited: isRateLimited,
+      fatalConfigOrSchema,
       error: 'Status ' + (statusCode || 'N/A') + ': ' + errMsg,
     };
   }
@@ -212,37 +272,66 @@ Return ONLY valid JSON. No markdown. No explanations. No comments. No code block
  * @returns {Promise<{ success: boolean, text?: string, model?: string, provider: string, allRateLimited?: boolean, error?: string }>}
  */
 async function callGroq(prompt, _base64Pdf, options = {}) {
-  const apiKey = process.env.GROK_API_KEY || process.env.GROQ_API_KEY;
+  const apiKey = getGroqApiKey();
   if (!apiKey) {
-    return { success: false, provider: 'groq', error: 'Neither GROK_API_KEY nor GROQ_API_KEY configured' };
+    return { success: false, provider: 'groq', error: 'Neither GROQ_API_KEY nor GROK_API_KEY configured' };
   }
 
-  const groqPrompt = budgetPromptForGroq(prompt);
-  const models = options.models || GROQ_MODELS;
-  const timeout = options.timeout || 12000;
+  const groqPrompt = options.skipBudgeting ? prompt : budgetPromptForGroq(prompt);
+  let models = options.models || GROQ_MODELS;
+  if (!options.models) {
+    const verified = await verifyGroqModelsAvailability();
+    if (verified.length > 0) models = verified;
+  }
+
+  const timeout = options.timeout || 18000;
   let allRateLimited = true;
+  const fallbackReasons = [];
 
   for (let i = 0; i < models.length; i++) {
     const modelName = models[i];
     console.log('[GroqProvider] Trying model "' + modelName + '" (tier ' + (i + 1) + '/' + models.length + ')');
 
-    const result = await callGroqModel(apiKey, modelName, groqPrompt, timeout);
+    const result = await callGroqModel(apiKey, modelName, groqPrompt, timeout, options);
 
     if (result.success) {
-      console.log('[GroqProvider] ✅ Model "' + modelName + '" succeeded');
-      return { success: true, text: result.text, model: modelName, provider: 'groq' };
+      console.log('[GroqProvider] ✅ Model "' + modelName + '" succeeded in ' + result.latencyMs + 'ms');
+      return {
+        success: true,
+        text: result.text,
+        model: modelName,
+        provider: 'groq',
+        requestId: result.requestId,
+        statusCode: result.statusCode,
+        latencyMs: result.latencyMs,
+        fallbackReason: fallbackReasons.length > 0 ? fallbackReasons.join(' -> ') : null,
+      };
     }
 
-    // Track if at least one failure was NOT rate-limiting
+    fallbackReasons.push(`${modelName}:${result.statusCode || 'ERR'}`);
+
     if (!result.rateLimited) {
       allRateLimited = false;
     }
 
-    console.warn('[GroqProvider] Model "' + modelName + '" failed: ' + result.error);
+    console.warn('[GroqProvider] Model "' + modelName + '" failed (' + result.latencyMs + 'ms): ' + result.error);
 
-    // Brief delay between models
+    // Fail fast on auth errors or invalid schema requests (never blindly retry 400/401/403)
+    if (result.fatalConfigOrSchema) {
+      return {
+        success: false,
+        provider: 'groq',
+        model: modelName,
+        statusCode: result.statusCode,
+        latencyMs: result.latencyMs,
+        fatalConfigOrSchema: true,
+        allRateLimited: false,
+        error: result.error,
+      };
+    }
+
     if (i < models.length - 1) {
-      await new Promise(function(resolve) { setTimeout(resolve, 500); });
+      await new Promise(function(resolve) { setTimeout(resolve, 400); });
     }
   }
 
@@ -250,12 +339,15 @@ async function callGroq(prompt, _base64Pdf, options = {}) {
     success: false,
     provider: 'groq',
     allRateLimited: allRateLimited,
-    error: 'All ' + models.length + ' Groq models failed',
+    fallbackReason: fallbackReasons.join(' -> '),
+    error: 'All ' + models.length + ' Groq models failed (' + fallbackReasons.join(', ') + ')',
   };
 }
 
 module.exports = {
   GROQ_MODELS,
+  getGroqApiKey,
+  verifyGroqModelsAvailability,
   callGroq,
   callGroqModel,
 };

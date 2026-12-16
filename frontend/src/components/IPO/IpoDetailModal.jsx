@@ -39,15 +39,17 @@ import toast from 'react-hot-toast';
 import { Link } from 'react-router-dom';
 import { apiClient } from '../../services/apiClient';
 import { computeLotApplications, computeAllotmentOdds, isValidListingDate } from '../../utils/ipoAllotmentMath';
+import IpoAiAnalysisPanel from './IpoAiAnalysisPanel';
 
 export default function IpoDetailModal({ ipo, onClose }) {
   const [copied, setCopied] = useState(false);
   const [selectedLots, setSelectedLots] = useState(1);
   const [activeTool, setActiveTool] = useState('calc'); // 'calc' | 'odds'
   const [familyPans, setFamilyPans] = useState(1); // 1 to 25
-  const [activeTab, setActiveTab] = useState('overview'); // 'overview' | 'fundamentals' | 'peers'
+  const [activeTab, setActiveTab] = useState('overview'); // 'overview' | 'fundamentals' | 'peers' | 'ai'
   const [fundamentals, setFundamentals] = useState(null);
   const [detailsLoading, setDetailsLoading] = useState(false);
+  const [aiReportsCache, setAiReportsCache] = useState({});
 
   // Lazy-fetch Chittorgarh fundamental details whenever modal opens for an IPO
   useEffect(() => {
@@ -392,6 +394,26 @@ export default function IpoDetailModal({ ipo, onClose }) {
                   {fundamentals.peers.length}
                 </span>
               )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab('ai')}
+              className={clsx(
+                "px-3.5 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap transition-all flex items-center gap-1.5",
+                activeTab === 'ai'
+                  ? "bg-primary text-white shadow-sm"
+                  : "text-textMuted hover:text-textPrimary hover:bg-slate-200/60 dark:hover:bg-white/5"
+              )}
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>AI Verdict</span>
+              <span className={clsx(
+                "text-[9px] px-1.5 py-0.2 rounded-full font-extrabold",
+                activeTab === 'ai' ? "bg-white/20 text-white" : "bg-primary/15 text-primary"
+              )}>
+                Pro
+              </span>
             </button>
           </div>
 
@@ -1743,6 +1765,19 @@ export default function IpoDetailModal({ ipo, onClose }) {
                 )}
               </div>
             )}
+
+            {activeTab === 'ai' && (
+              <IpoAiAnalysisPanel
+                ipo={{
+                  ...ipo,
+                  chittorgarh_id: fundamentals?.chittorgarhId || ipo?.chittorgarh_id,
+                }}
+                cachedReport={aiReportsCache[`${ipo?.company_name}:balanced`] || null}
+                onReportCached={(obj, data) => {
+                  setAiReportsCache(prev => ({ ...prev, [`${ipo?.company_name}:${obj}`]: data }));
+                }}
+              />
+            )}
           </div>
 
           {/* Sticky Action Footer */}
@@ -1756,6 +1791,17 @@ export default function IpoDetailModal({ ipo, onClose }) {
             </button>
 
             <div className="flex items-center gap-2.5 w-full sm:w-auto">
+              {activeTab !== 'ai' && (
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('ai')}
+                  className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 text-amber-700 dark:text-amber-300 border border-amber-500/30 text-xs font-bold transition-all"
+                >
+                  <Sparkles className="w-4 h-4" />
+                  AI Verdict
+                </button>
+              )}
+
               <Link
                 to={`/ipo-check?search=${encodeURIComponent(ipo.company_name)}`}
                 onClick={onClose}
