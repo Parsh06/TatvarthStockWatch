@@ -2,7 +2,8 @@ import { useState, useEffect, useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Search, RefreshCw, AlertCircle, Eye, X, Layers, Clock,
-  CheckCircle2, Calendar, Activity, ChevronRight, FileText, Info
+  CheckCircle2, Calendar, Activity, ChevronRight, FileText, Info,
+  Calculator, Sparkles, AlertTriangle, ExternalLink
 } from 'lucide-react';
 import clsx from 'clsx';
 import { apiClient } from '../../services/apiClient';
@@ -58,6 +59,134 @@ function CompanyLogo({ logoUrl, title }) {
   );
 }
 
+function RightsEntitlementCalculator({ calc }) {
+  const [mode, setMode] = useState('shares');
+  const [qtyRaw, setQtyRaw] = useState('100');
+
+  if (!calc || !calc.ratioNum || !calc.ratioDen) return null;
+
+  const qty = Math.max(0, Math.floor(Number(qtyRaw) || 0));
+  const held = mode === 're' ? 0 : qty;
+  const exactEnt = mode === 're' ? qty : (qty * calc.ratioNum) / calc.ratioDen;
+  const entitled = Math.floor(exactEnt + 1e-9);
+  const payNowAmt = Math.round(entitled * (calc.payNow || calc.issuePrice || 0));
+  const totalOutlayAmt = Math.round(entitled * (calc.issuePrice || 0));
+
+  const terp = calc.isExRights
+    ? calc.cumPrice > 0
+      ? (calc.ratioDen * calc.cumPrice + calc.ratioNum * calc.issuePrice) / (calc.ratioNum + calc.ratioDen)
+      : 0
+    : calc.marketPrice > 0
+    ? (calc.ratioDen * calc.marketPrice + calc.ratioNum * calc.issuePrice) / (calc.ratioNum + calc.ratioDen)
+    : 0;
+  const exRefPrice = calc.isExRights ? calc.marketPrice : terp;
+  const reValPerShare = exRefPrice > 0 ? Math.max(0, exRefPrice - calc.issuePrice) : 0;
+  const reTotalPaper = Math.round(entitled * reValPerShare);
+
+  const fmtINR = (val) => `₹${Math.round(val).toLocaleString('en-IN')}`;
+  const fmtPx = (val) =>
+    `₹${(Math.round(val * 100) / 100).toLocaleString('en-IN', {
+      minimumFractionDigits: val % 1 ? 2 : 0,
+      maximumFractionDigits: 2,
+    })}`;
+
+  return (
+    <div className="rounded-2xl border border-border bg-surface overflow-hidden shadow-sm">
+      <div className="px-4 py-3 border-b border-border flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <Calculator className="w-4 h-4 text-primary" />
+          <h4 className="text-xs sm:text-sm font-bold text-textPrimary">
+            Entitlement &amp; Cost Calculator
+          </h4>
+          <span className="px-2 py-0.5 rounded-md bg-primary/10 text-primary border border-primary/20 text-[10px] font-bold font-mono">
+            Ratio {calc.ratioNum}:{calc.ratioDen}
+          </span>
+        </div>
+
+        <div className="inline-flex rounded-xl border border-border bg-background p-0.5">
+          {[
+            { id: 'shares', label: 'Shares Held' },
+            { id: 're', label: 'REs Held' },
+          ].map((opt) => (
+            <button
+              key={opt.id}
+              type="button"
+              onClick={() => setMode(opt.id)}
+              className={clsx(
+                'px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors cursor-pointer',
+                mode === opt.id ? 'bg-primary text-white' : 'text-textMuted hover:text-textPrimary'
+              )}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="p-4 grid grid-cols-1 lg:grid-cols-12 gap-4 items-center">
+        <div className="lg:col-span-4 space-y-1.5">
+          <label className="block text-[11px] font-bold uppercase tracking-wider text-textMuted">
+            {mode === 're' ? 'Rights Entitlements (REs)' : 'Shares Held on Record Date'}
+          </label>
+          <input
+            type="number"
+            min="1"
+            step="1"
+            value={qtyRaw}
+            onChange={(e) => setQtyRaw(e.target.value)}
+            className="w-full h-10 rounded-xl border border-border bg-background px-3 text-sm font-bold font-mono text-textPrimary outline-none focus:border-primary focus:ring-2 focus:ring-primary/10"
+          />
+          <p className="text-[11px] text-textMuted">
+            Issue Price {fmtPx(calc.issuePrice)}/sh{calc.payNow < calc.issuePrice ? ` (${fmtPx(calc.payNow)} payable now)` : ''}
+          </p>
+        </div>
+
+        <div className="lg:col-span-8 grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+          <div className="rounded-xl border border-border bg-background p-3">
+            <p className="text-[10px] uppercase tracking-wider font-bold text-textMuted">Eligible Rights</p>
+            <p className="text-base font-extrabold font-mono text-primary mt-1">
+              {entitled.toLocaleString('en-IN')}
+            </p>
+            <p className="text-[10px] text-textMuted mt-0.5 truncate">new shares</p>
+          </div>
+
+          <div className="rounded-xl border border-border bg-background p-3">
+            <p className="text-[10px] uppercase tracking-wider font-bold text-textMuted">
+              {calc.payNow < calc.issuePrice ? 'Payable Now' : 'Amount Needed'}
+            </p>
+            <p className="text-base font-extrabold font-mono text-textPrimary mt-1">
+              {fmtINR(payNowAmt)}
+            </p>
+            <p className="text-[10px] text-textMuted mt-0.5 truncate">
+              {calc.payNow < calc.issuePrice ? `Total ${fmtINR(totalOutlayAmt)}` : 'full application'}
+            </p>
+          </div>
+
+          <div className="rounded-xl border border-border bg-background p-3">
+            <p className="text-[10px] uppercase tracking-wider font-bold text-textMuted">Post-Issue Qty</p>
+            <p className="text-base font-extrabold font-mono text-textPrimary mt-1">
+              {(held + entitled).toLocaleString('en-IN')}
+            </p>
+            <p className="text-[10px] text-textMuted mt-0.5 truncate">
+              {mode === 're' ? 'rights allotment' : `${held} + ${entitled}`}
+            </p>
+          </div>
+
+          <div className="rounded-xl border border-border bg-background p-3">
+            <p className="text-[10px] uppercase tracking-wider font-bold text-textMuted">Paper RE Value</p>
+            <p className="text-base font-extrabold font-mono text-emerald-600 dark:text-emerald-400 mt-1">
+              {reTotalPaper > 0 ? fmtINR(reTotalPaper) : '—'}
+            </p>
+            <p className="text-[10px] text-textMuted mt-0.5 truncate">
+              {reValPerShare > 0 ? `${fmtPx(reValPerShare)}/RE · TERP ${terp ? fmtPx(terp) : '—'}` : (terp ? `TERP ${fmtPx(terp)}` : 'at record px')}
+            </p>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export default function BidsCategoryView({ sectionMeta, refreshSignal = 0 }) {
   const categoryId = sectionMeta.id;
   const SectionIcon = sectionMeta.icon;
@@ -75,6 +204,7 @@ export default function BidsCategoryView({ sectionMeta, refreshSignal = 0 }) {
   const [detailRefreshing, setDetailRefreshing] = useState(false);
   const [detailData, setDetailData] = useState(null);
   const [detailError, setDetailError] = useState(null);
+  const [showAllInsights, setShowAllInsights] = useState(false);
   const detailReqRef = useRef(0);
 
   const payload = cacheByCat[categoryId] || null;
@@ -120,6 +250,7 @@ export default function BidsCategoryView({ sectionMeta, refreshSignal = 0 }) {
       setSelectedItem(item);
       setDetailData(null);
       setDetailLoading(true);
+      setShowAllInsights(false);
     } else {
       setDetailRefreshing(true);
     }
@@ -225,9 +356,9 @@ export default function BidsCategoryView({ sectionMeta, refreshSignal = 0 }) {
                     </h3>
                     <TonePill label={selectedItem.statusLabel} tone={selectedItem.statusTone} />
                   </div>
-                  {(selectedItem.subtitle || detailData?.lead) && (
-                    <p className="text-xs text-textMuted mt-1 line-clamp-2">
-                      {detailData?.lead || selectedItem.subtitle}
+                  {(detailData?.tickerMeta || selectedItem.subtitle || detailData?.lead) && (
+                    <p className="text-xs text-textMuted mt-1 truncate">
+                      {detailData?.tickerMeta || selectedItem.subtitle || detailData?.lead}
                     </p>
                   )}
                 </div>
@@ -272,19 +403,160 @@ export default function BidsCategoryView({ sectionMeta, refreshSignal = 0 }) {
                 </div>
               ) : detailData ? (
                 <>
-                  {/* Top Chips */}
+                  {/* Status Banner & Concise Overview */}
+                  {detailData.statusBanner?.headline && (
+                    <div
+                      className={clsx(
+                        'rounded-2xl border p-4 shadow-sm',
+                        detailData.statusBanner.state === 'OPEN'
+                          ? 'border-emerald-500/30 bg-emerald-500/[0.06]'
+                          : detailData.statusBanner.state === 'CLOSED'
+                          ? 'border-border bg-surface'
+                          : 'border-amber-500/30 bg-amber-500/[0.06]'
+                      )}
+                    >
+                      <div className="flex items-start justify-between gap-3 flex-wrap">
+                        <div>
+                          <p className="text-[10px] font-bold uppercase tracking-wider text-textMuted">
+                            {detailData.statusBanner.kicker || 'Issue Window Status'}
+                          </p>
+                          <p className="text-sm sm:text-base font-bold text-textPrimary mt-1">
+                            {detailData.statusBanner.headline}
+                          </p>
+                          {detailData.statusBanner.note && (
+                            <p className="text-xs text-textSecondary mt-1 leading-relaxed">
+                              {detailData.statusBanner.note}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Top Key Metrics Chips */}
                   {detailData.summaryChips?.length > 0 && (
-                    <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2.5">
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
                       {detailData.summaryChips.map((chip, idx) => (
                         <div key={idx} className="rounded-xl border border-border bg-surface px-3.5 py-3 shadow-sm">
                           <p className="text-[10px] uppercase tracking-wider font-bold text-textMuted truncate">
                             {chip.label}
                           </p>
-                          <p className="text-base font-extrabold font-mono text-primary mt-1 truncate">
+                          <p
+                            className={clsx(
+                              'text-base sm:text-lg font-extrabold font-mono mt-1 truncate',
+                              chip.tone === 'good'
+                                ? 'text-emerald-600 dark:text-emerald-400'
+                                : chip.tone === 'warn'
+                                ? 'text-amber-600 dark:text-amber-400'
+                                : 'text-primary'
+                            )}
+                          >
                             {chip.value}
                           </p>
+                          {chip.sub && (
+                            <p className="text-[11px] text-textMuted mt-0.5 truncate">{chip.sub}</p>
+                          )}
                         </div>
                       ))}
+                    </div>
+                  )}
+
+                  {/* 6-Step Key Milestone Timeline */}
+                  {detailData.timeline?.length > 0 && (
+                    <div className="rounded-2xl border border-border bg-surface p-4 shadow-sm">
+                      <div className="flex items-center gap-2 mb-3">
+                        <Calendar className="w-4 h-4 text-primary" />
+                        <h4 className="text-xs sm:text-sm font-bold text-textPrimary">Key Dates &amp; Schedule</h4>
+                      </div>
+                      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
+                        {detailData.timeline.map((step, si) => (
+                          <div
+                            key={`${step.label}-${si}`}
+                            className={clsx(
+                              'rounded-xl border p-2.5 transition-colors',
+                              step.state === 'now'
+                                ? 'border-primary/40 bg-primary/10'
+                                : step.state === 'done'
+                                ? 'border-border bg-background/70'
+                                : 'border-border bg-background'
+                            )}
+                          >
+                            <div className="flex items-center justify-between gap-1.5">
+                              <span className="text-[10px] uppercase tracking-wider font-bold text-textMuted truncate">
+                                {step.label}
+                              </span>
+                              {step.state === 'done' ? (
+                                <CheckCircle2 className="w-3 h-3 text-emerald-500 shrink-0" />
+                              ) : (
+                                <Clock className="w-3 h-3 text-primary shrink-0" />
+                              )}
+                            </div>
+                            <p className="text-xs sm:text-sm font-bold font-mono text-textPrimary mt-1">
+                              {step.date}
+                            </p>
+                            {step.year && (
+                              <p className="text-[10px] font-mono text-textMuted">{step.year}</p>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Interactive Rights Entitlement Calculator */}
+                  {detailData.calculator && (
+                    <RightsEntitlementCalculator calc={detailData.calculator} />
+                  )}
+
+                  {/* Key Takeaways / Quantitative Insights (compact, max 4 unless expanded) */}
+                  {detailData.insights?.length > 0 && (
+                    <div className="rounded-2xl border border-border bg-surface overflow-hidden shadow-sm">
+                      <div className="px-4 py-3 border-b border-border flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <Sparkles className="w-4 h-4 text-primary" />
+                          <h4 className="text-xs sm:text-sm font-bold text-textPrimary">Key Insights</h4>
+                        </div>
+                        {detailData.insights.length > 4 && (
+                          <button
+                            type="button"
+                            onClick={() => setShowAllInsights((v) => !v)}
+                            className="text-[11px] font-bold text-primary hover:underline cursor-pointer"
+                          >
+                            {showAllInsights ? 'Show Top 4' : `Show All (${detailData.insights.length})`}
+                          </button>
+                        )}
+                      </div>
+                      <div className="p-3.5 grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                        {(showAllInsights ? detailData.insights : detailData.insights.slice(0, 4)).map((ins, ii) => (
+                          <div
+                            key={ii}
+                            className={clsx(
+                              'rounded-xl border p-3 flex items-start gap-2.5',
+                              ins.tone === 'warn'
+                                ? 'border-amber-500/25 bg-amber-500/[0.05]'
+                                : ins.tone === 'good'
+                                ? 'border-emerald-500/25 bg-emerald-500/[0.05]'
+                                : 'border-border bg-background'
+                            )}
+                          >
+                            {ins.tone === 'warn' ? (
+                              <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                            ) : ins.tone === 'good' ? (
+                              <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+                            ) : (
+                              <Info className="w-4 h-4 text-primary shrink-0 mt-0.5" />
+                            )}
+                            <div className="min-w-0">
+                              <p className="text-xs font-bold text-textPrimary leading-snug">{ins.title}</p>
+                              {ins.summary && (
+                                <p className="text-[11px] text-textMuted mt-1 leading-relaxed line-clamp-3">
+                                  {ins.summary}
+                                </p>
+                              )}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
                     </div>
                   )}
 
@@ -293,7 +565,7 @@ export default function BidsCategoryView({ sectionMeta, refreshSignal = 0 }) {
                     <div className="rounded-2xl border border-border bg-surface overflow-hidden shadow-sm">
                       <div className="px-4 py-3 border-b border-border flex items-center gap-2">
                         <FileText className="w-4 h-4 text-primary" />
-                        <h4 className="text-xs sm:text-sm font-bold text-textPrimary">Issue Specifications &amp; Schedule</h4>
+                        <h4 className="text-xs sm:text-sm font-bold text-textPrimary">Issue Terms &amp; Valuation</h4>
                       </div>
                       <div className="grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:gap-px bg-border">
                         {detailData.facts.map((fact, idx) => (
@@ -311,16 +583,47 @@ export default function BidsCategoryView({ sectionMeta, refreshSignal = 0 }) {
                     </div>
                   )}
 
-                  {/* Breakdown Tables (e.g. NCD Series, Daily Subscription, Ratings) */}
+                  {/* Partly-Paid Installments Schedule (if any) */}
+                  {detailData.paymentSchedule?.length > 0 && (
+                    <div className="rounded-2xl border border-border bg-surface overflow-hidden shadow-sm">
+                      <div className="px-4 py-3 border-b border-border flex items-center gap-2">
+                        <Layers className="w-4 h-4 text-primary" />
+                        <h4 className="text-xs sm:text-sm font-bold text-textPrimary">Partly-Paid Call Schedule</h4>
+                      </div>
+                      <div className="divide-y divide-border">
+                        {detailData.paymentSchedule.map((step, pi) => (
+                          <div key={pi} className="px-4 py-3 flex items-start justify-between gap-4 text-xs">
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-2">
+                                <span className="font-bold text-textPrimary">{step.name}</span>
+                                {step.badge && (
+                                  <span className="px-2 py-0.5 rounded-full border border-border bg-background text-[10px] font-bold text-textMuted">
+                                    {step.badge}
+                                  </span>
+                                )}
+                              </div>
+                              {step.when && <p className="text-textMuted mt-0.5">{step.when}</p>}
+                            </div>
+                            <div className="text-right shrink-0">
+                              <p className="font-bold font-mono text-primary">{step.amount}</p>
+                              {step.sharesNote && <p className="text-[10px] text-textMuted">{step.sharesNote}</p>}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Breakdown Tables (Daily Subscription, Financials, Objects, NCD Series) */}
                   {(detailData.tables || []).map((tbl, idx) => (
                     <div key={idx} className="rounded-2xl border border-border bg-surface overflow-hidden shadow-sm">
                       <div className="px-4 py-3 border-b border-border flex items-center justify-between gap-2">
                         <h4 className="text-xs sm:text-sm font-bold text-textPrimary">{tbl.title}</h4>
                         <span className="text-[11px] font-mono text-textMuted">{tbl.rows.length} rows</span>
                       </div>
-                      <div className="overflow-x-auto">
+                      <div className={clsx('overflow-x-auto', tbl.rows.length > 7 && 'max-h-[300px] overflow-y-auto')}>
                         <table className="w-full text-left text-xs border-collapse">
-                          <thead className="bg-background border-b border-border text-[10px] uppercase tracking-wider font-bold text-textMuted">
+                          <thead className="sticky top-0 z-10 bg-background border-b border-border text-[10px] uppercase tracking-wider font-bold text-textMuted">
                             <tr>
                               {tbl.headers.map((h, hi) => (
                                 <th key={hi} className="px-4 py-2.5 whitespace-nowrap">
@@ -351,7 +654,31 @@ export default function BidsCategoryView({ sectionMeta, refreshSignal = 0 }) {
                     </div>
                   ))}
 
-                  {!detailData.facts?.length && !detailData.tables?.length && (
+                  {/* Official Filings & Offer Documents */}
+                  {detailData.documents?.length > 0 && (
+                    <div className="rounded-2xl border border-border bg-surface p-4 shadow-sm flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex items-center gap-2 text-xs font-bold text-textPrimary">
+                        <FileText className="w-4 h-4 text-primary" />
+                        <span>Official Filings</span>
+                      </div>
+                      <div className="flex flex-wrap gap-2">
+                        {detailData.documents.map((doc, di) => (
+                          <a
+                            key={di}
+                            href={doc.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1.5 rounded-xl border border-border bg-background hover:bg-surfaceHover px-3 py-1.5 text-xs font-bold text-primary transition-colors"
+                          >
+                            <span>{doc.label}</span>
+                            <ExternalLink className="w-3 h-3" />
+                          </a>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {!detailData.summaryChips?.length && !detailData.facts?.length && !detailData.tables?.length && (
                     <div className="rounded-2xl border border-border bg-surface p-8 text-center">
                       <Info className="w-7 h-7 mx-auto text-textMuted mb-2" />
                       <p className="text-sm font-bold text-textPrimary">Summary View Only</p>

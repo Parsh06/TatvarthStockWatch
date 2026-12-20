@@ -149,7 +149,7 @@ function parseCellContent($, $td) {
   const buyByText = $clone.find('.bs-buyby').first().text().replace(/\s+/g, ' ').trim();
 
   $clone.find('.bb-m, .bb-mst, .bb-logo, .bb-sub').remove();
-  const primaryRaw = $clone.text().replace(/\s+/g, ' ').trim();
+  const primaryRaw = cleanSpacedText($, $clone);
   const primary = normalizeCellValue(linkText || primaryRaw, '—');
 
   return {
@@ -324,83 +324,263 @@ function parseCategoryListHtml(html, categoryConfig) {
 
 /**
  * Parses an individual issue detail page across any of the 6 Bids categories.
+ * Supports both classic `.bb-card` pages (BuyBack/Bonus/Splits/NCD/Open Offer)
+ * and modern `.rx-hero` / `#terms` pages (Rights Issues), filtering noisy boilerplate
+ * so only high-signal investment data is returned.
  */
 function parseCategoryDetailHtml(html, categoryConfig, slug) {
   const $ = cheerio.load(html);
   const title = $('h1').first().text().replace(/\s+/g, ' ').trim()
     || $('title').text().replace(/\s+/g, ' ').trim();
-  const lead = $('.ig-lead p').first().text().replace(/\s+/g, ' ').trim()
-    || $('main p').first().text().replace(/\s+/g, ' ').trim();
 
-  const summaryChips = $('.ig-chip')
-    .slice(0, 6)
+  const isRxLayout = $('.rx-hero').length > 0 || $('.rx-nums').length > 0 || $('#terms').length > 0;
+
+  const tickerMeta = $('.rx-tick').first().text().replace(/\s+/g, ' ').trim() || '';
+  const lead = (
+    (isRxLayout ? $('.rx-hero .rx-lead').first().text() : '') ||
+    $('.ig-lead p').first().text() ||
+    $('main p').not('.rx-tick').first().text()
+  ).replace(/\s+/g, ' ').trim();
+
+  // Status banner (`.rx-now`)
+  let statusBanner = null;
+  if ($('.rx-now').length > 0) {
+    const headline = $('.rx-now-h').first().text().replace(/\s+/g, ' ').trim();
+    const kicker = $('.rx-now-k').first().text().replace(/\s+/g, ' ').trim();
+    const note = $('.rx-now-p').first().text().replace(/\s+/g, ' ').trim();
+    if (headline) {
+      statusBanner = {
+        kicker,
+        headline,
+        note,
+        state: $('.rx-now').hasClass('is-open') ? 'OPEN' : ($('.rx-now').hasClass('is-muted') ? 'CLOSED' : 'UPCOMING'),
+      };
+    }
+  }
+
+  // Hero summary KPI chips (`.rx-nums .rx-num` or `.ig-chip`)
+  let summaryChips = [];
+  if ($('.rx-nums .rx-num').length > 0) {
+    summaryChips = $('.rx-nums .rx-num')
+      .slice(0, 6)
+      .map((_, el) => {
+        const $el = $(el);
+        const label = $el.find('.rx-num-k').first().text().replace(/\s+/g, ' ').trim();
+        const value = $el.find('.rx-num-v').first().text().replace(/\s+/g, ' ').trim();
+        const sub = $el.find('.rx-num-s').first().text().replace(/\s+/g, ' ').trim();
+        const tone = $el.hasClass('is-good') ? 'good' : ($el.hasClass('is-warn') ? 'warn' : 'neutral');
+        return label && value ? { label, value, sub, tone } : null;
+      })
+      .get()
+      .filter(Boolean);
+  } else {
+    summaryChips = $('.ig-chip')
+      .slice(0, 6)
+      .map((_, el) => {
+        const value = $(el).find('b').first().text().replace(/\s+/g, ' ').trim();
+        const label = $(el).find('span').first().text().replace(/\s+/g, ' ').trim();
+        return value && label ? { value, label } : null;
+      })
+      .get()
+      .filter(Boolean);
+  }
+
+  // 6-step timeline strip (`.dc-tl-step`)
+  const timeline = $('.dc-tl-step')
+    .slice(0, 8)
     .map((_, el) => {
-      const value = $(el).find('b').first().text().replace(/\s+/g, ' ').trim();
-      const label = $(el).find('span').first().text().replace(/\s+/g, ' ').trim();
-      return value && label ? { value, label } : null;
+      const $li = $(el);
+      const label = $li.find('.dc-tl-label').text().replace(/\s+/g, ' ').trim();
+      const date = $li.find('.dc-tl-date').text().replace(/\s+/g, ' ').trim();
+      const year = $li.find('.dc-tl-year').text().replace(/\s+/g, ' ').trim();
+      const state = $li.hasClass('is-now') ? 'now' : ($li.hasClass('is-done') ? 'done' : 'future');
+      return label && date ? { label, date, year, state } : null;
     })
     .get()
     .filter(Boolean);
 
+  // Rights Issue interactive calculator params (`[data-rx-calc]`)
+  let calculator = null;
+  const calcRaw = $('[data-rx-calc]').first().attr('data-rx-calc');
+  if (calcRaw) {
+    try {
+      const parsedCalc = JSON.parse(calcRaw);
+      if (parsedCalc && Number(parsedCalc.num) > 0 && Number(parsedCalc.den) > 0) {
+        calculator = {
+          issuePrice: Number(parsedCalc.price) || 0,
+          payNow: Number(parsedCalc.payNow ?? parsedCalc.price) || 0,
+          ratioNum: Number(parsedCalc.num),
+          ratioDen: Number(parsedCalc.den),
+          marketPrice: Number(parsedCalc.market) || 0,
+          cumPrice: Number(parsedCalc.cum) || 0,
+          isExRights: Boolean(parsedCalc.ex),
+          rePrice: Number(parsedCalc.rePrice) || 0,
+          reEnded: parsedCalc.reEnded || '',
+        };
+      }
+    } catch {
+      // Ignore malformed JSON gracefully
+    }
+  }
+
+  // High-signal insights (`#insights .rx-in`)
+  const insights = $('#insights .rx-in')
+    .slice(0, 6)
+    .map((_, el) => {
+      const $el = $(el);
+      const heading = $el.find('h3').first().text().replace(/\s+/g, ' ').trim();
+      const body = $el.find('p').first().text().replace(/\s+/g, ' ').trim();
+      const tone = $el.hasClass('is-warn') ? 'warn' : ($el.hasClass('is-good') ? 'good' : 'info');
+      return heading ? { title: heading, summary: body, tone } : null;
+    })
+    .get()
+    .filter(Boolean);
+
+  // Partly-paid call money steps (if applicable)
+  const paymentSchedule = $('.rx-pay-step')
+    .slice(0, 6)
+    .map((_, el) => {
+      const $el = $(el);
+      const name = $el.find('.rx-pay-name b').first().text().replace(/\s+/g, ' ').trim();
+      const badge = $el.find('.rx-pay-badge').first().text().replace(/\s+/g, ' ').trim();
+      const amount = $el.find('.rx-pay-amt b').first().text().replace(/\s+/g, ' ').trim();
+      const sharesNote = $el.find('.rx-pay-amt span').first().text().replace(/\s+/g, ' ').trim();
+      const when = $el.find('.rx-pay-when').first().text().replace(/\s+/g, ' ').trim();
+      return name ? { name, badge, amount, sharesNote, when } : null;
+    })
+    .get()
+    .filter(Boolean);
+
+  // Official documents links (`#documents a`) — excluding Cloudflare email protection & internal redirects
+  const documents = [];
+  $('#documents tr').each((_, tr) => {
+    const label = $(tr).find('th').first().text().replace(/\s+/g, ' ').trim();
+    const $link = $(tr).find('td a[href]').first();
+    const href = $link.attr('href') || '';
+    if (label && href && !href.includes('/cdn-cgi/') && /^https?:\/\//i.test(href)) {
+      documents.push({ label, url: href });
+    }
+  });
+
   const facts = [];
+  const seenFactLabels = new Set();
   const tables = [];
 
-  $('table').each((_, tbl) => {
-    const $tbl = $(tbl);
-    const headers = $tbl
-      .find('thead th')
-      .map((__, th) => $(th).text().replace(/\s+/g, ' ').trim())
-      .get();
+  const pushCleanFact = (rawLabel, rawValue) => {
+    if (!rawLabel || !rawValue || facts.length >= 24) return;
+    const labelLower = rawLabel.toLowerCase();
 
+    // On modern Rights Issue pages, filter out verbose legal paragraphs & masked emails
+    if (isRxLayout) {
+      if (
+        labelLower === 'promoters' ||
+        labelLower === 'fractional entitlements' ||
+        labelLower === 'application form' ||
+        labelLower === 'letter of offer' ||
+        labelLower.includes('email')
+      ) {
+        return;
+      }
+      // Trim verbose SEBI Reg 86 sentence to concise figure if present
+      let conciseVal = rawValue;
+      if (labelLower === 'minimum subscription') {
+        const pctMatch = conciseVal.match(/(\d+(?:\.\d+)?%)\s+of\s+the\s+Issue\s+Size/i);
+        if (pctMatch) {
+          conciseVal = `${pctMatch[1]} of Issue Size (SEBI ICDR Reg. 86)`;
+        }
+      }
+      if (conciseVal.length > 220) {
+        conciseVal = `${conciseVal.slice(0, 217).trim()}...`;
+      }
+      if (seenFactLabels.has(labelLower)) return;
+      seenFactLabels.add(labelLower);
+      facts.push({ label: rawLabel, value: conciseVal });
+      return;
+    }
+
+    if (seenFactLabels.has(labelLower)) return;
+    seenFactLabels.add(labelLower);
+    facts.push({ label: rawLabel, value: rawValue });
+  };
+
+  // On Rights Issue layout, prioritize structured `#terms` specification tables over `#dates` long prose
+  const $factTables = isRxLayout && $('#terms table').length > 0
+    ? $('#terms table')
+    : $('table').filter((_, tbl) => $(tbl).closest('#dates, #documents, #more, #faq').length === 0);
+
+  $factTables.each((_, tbl) => {
+    const $tbl = $(tbl);
+    const headers = $tbl.find('thead th').map((__, th) => $(th).text().replace(/\s+/g, ' ').trim()).get();
     const $rows = $tbl.find('tbody tr');
     if ($rows.length === 0) return;
 
-    const { heading, eyebrow } = resolveCardHeading($, $tbl);
-
-    // 2-column headerless tables represent key-value issue fact sheets
     const firstRowCells = $rows.first().find('td, th').length;
     if (headers.length === 0 && firstRowCells === 2) {
       $rows.each((__, tr) => {
         const $pair = $(tr).find('td, th');
         const label = cleanSpacedText($, $pair.eq(0));
         const value = cleanSpacedText($, $pair.eq(1));
-        if (label && value && facts.length < 28) {
-          facts.push({ label, value });
-        }
+        pushCleanFact(label, value);
       });
-      return;
+    }
+  });
+
+  // Extract tabular schedules (daily subscription, annual/quarterly financials, issue objects, NCD series, etc.)
+  $('table').each((_, tbl) => {
+    const $tbl = $(tbl);
+    if ($tbl.closest('#calculator, #more, #faq').length > 0) return;
+
+    const headers = $tbl
+      .find('thead th')
+      .map((__, th) => $(th).text().replace(/\s+/g, ' ').trim())
+      .get();
+
+    const $rows = $tbl.find('tbody tr');
+    if ($rows.length === 0 || headers.length < 2) return;
+
+    const { heading, eyebrow } = resolveCardHeading($, $tbl);
+    let tableTitle = heading || eyebrow || 'Breakdown';
+
+    // Disambiguate Annual vs Quarterly Financials tables in Rights Issue `#company` section
+    if ($tbl.closest('#company').length > 0) {
+      const firstHeader = (headers[0] || '').toLowerCase();
+      if (firstHeader === 'year') {
+        tableTitle = 'Financial Performance (Annual, ₹ Cr)';
+      } else if (firstHeader === 'quarter') {
+        tableTitle = 'Recent Quarterly Results (₹ Cr)';
+      }
+    } else if ($tbl.closest('#subscription').length > 0) {
+      tableTitle = 'Daily BSE ASBA Subscription';
+    } else if ($tbl.closest('#objects').length > 0) {
+      tableTitle = 'Objects of the Issue';
     }
 
-    if (headers.length >= 2) {
-      const parsedRows = [];
-      $rows.slice(0, 40).each((__, tr) => {
-        const rowVals = $(tr).find('td').map((___, td) => {
-          const cell = parseCellContent($, $(td));
-          return cell.sub ? `${cell.primary} (${cell.sub})` : cell.primary;
-        }).get();
-        if (rowVals.length > 0 && rowVals.some((v) => v && v !== '—')) {
-          parsedRows.push(rowVals);
-        }
-      });
-
-      if (parsedRows.length > 0 && tables.length < 6) {
-        tables.push({
-          title: heading || eyebrow || 'Breakdown',
-          headers: headers.map((h, i) => h || `Column ${i + 1}`),
-          rows: parsedRows,
-        });
+    const parsedRows = [];
+    $rows.slice(0, 40).each((__, tr) => {
+      const rowVals = $(tr).find('td, th').map((___, td) => {
+        const cell = parseCellContent($, $(td));
+        return cell.sub ? `${cell.primary} (${cell.sub})` : cell.primary;
+      }).get();
+      if (rowVals.length > 0 && rowVals.some((v) => v && v !== '—')) {
+        parsedRows.push(rowVals);
       }
+    });
+
+    if (parsedRows.length > 0 && tables.length < 6) {
+      tables.push({
+        title: tableTitle,
+        headers: headers.map((h, i) => h || `Column ${i + 1}`),
+        rows: parsedRows,
+      });
     }
   });
 
   // Also grab .bb-fact cards if present
   if (facts.length === 0) {
     $('.bb-fact').each((_, el) => {
-      const label = $(el).find('span').first().text().replace(/\s+/g, ' ').trim();
-      const value = $(el).find('b').first().text().replace(/\s+/g, ' ').trim();
-      if (label && value && facts.length < 28) {
-        facts.push({ label, value });
-      }
+      const label = cleanSpacedText($, $(el).find('span').first());
+      const value = cleanSpacedText($, $(el).find('b').first());
+      pushCleanFact(label, value);
     });
   }
 
@@ -408,11 +588,18 @@ function parseCategoryDetailHtml(html, categoryConfig, slug) {
     category: categoryConfig.id,
     slug,
     title,
+    tickerMeta,
     lead,
     sourceUrl: `${categoryConfig.detailBaseUrl}/${slug}`,
     scrapedAt: new Date().toISOString(),
     stale: false,
+    statusBanner,
     summaryChips,
+    timeline,
+    calculator,
+    paymentSchedule,
+    insights,
+    documents,
     facts,
     tables,
   };

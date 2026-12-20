@@ -228,7 +228,16 @@ async function runTests() {
     assert(bbDetail.facts.length > 0, 'Buyback detail must extract Key Facts');
     assert(!bbDetail.facts.some((f) => /\d{4}[A-Za-z]{3,}/.test(f.value)), 'Buyback facts must have proper spacing between year and text');
 
-    pass(`All 6 Bids categories verified cleanly (${Object.entries(listCounts).map(([k, v]) => `${k}=${v}`).join(', ')}; NCD tables=${ncdDetail.tables.length}, Buyback facts=${bbDetail.facts.length})`);
+    // Live Rights Issue detail check (`vellora-impact-rights-issue-nov-2026`)
+    const rxDetail = await fetchBidCategoryDetail('rights-issue', 'vellora-impact-rights-issue-nov-2026', { forceRefresh: true });
+    assert(rxDetail.summaryChips.length >= 4, 'Rights Issue detail must extract .rx-nums KPI chips');
+    assert.strictEqual(rxDetail.timeline.length, 6, 'Rights Issue detail must extract 6 milestone timeline steps');
+    assert(rxDetail.calculator && rxDetail.calculator.ratioNum === 25 && rxDetail.calculator.ratioDen === 2, 'Rights Issue calculator must extract 25:2 ratio');
+    assert(!rxDetail.facts.some((f) => /email|promoters|board approval/i.test(f.label)), 'Rights Issue facts must exclude masked emails & bloated timeline prose');
+    assert(rxDetail.tables.some((t) => t.title === 'Daily BSE ASBA Subscription'), 'Rights Issue must label Daily Subscription table cleanly');
+    assert(rxDetail.tables.some((t) => t.title.includes('Annual')) && rxDetail.tables.some((t) => t.title.includes('Quarterly')), 'Rights Issue must disambiguate Annual vs Quarterly Financials tables');
+
+    pass(`All 6 Bids categories verified cleanly (${Object.entries(listCounts).map(([k, v]) => `${k}=${v}`).join(', ')}; NCD tables=${ncdDetail.tables.length}, Buyback facts=${bbDetail.facts.length}, Rights chips=${rxDetail.summaryChips.length})`);
   } catch (err) {
     fail('Corporate Bids scraper suite failed', err);
     process.exit(1);
