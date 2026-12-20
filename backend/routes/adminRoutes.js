@@ -38,14 +38,45 @@ module.exports = function adminRoutes(verifyToken, requireAdmin) {
 
   // ── Helpers ──────────────────────────────────────────────────────────────────
 
+  // Small memory cache mapping UID -> email for audit trail enrichment (0 extra queries on repeat calls)
+  const _auditUidEmailCache = new Map();
+
+  async function resolveEmailForUid(uid) {
+    if (!uid || typeof uid !== 'string' || uid === 'system') return null;
+    if (_auditUidEmailCache.has(uid)) return _auditUidEmailCache.get(uid);
+    try {
+      const snap = await db.collection('users').doc(uid).get();
+      const email = snap.exists ? (snap.data()?.email || null) : null;
+      if (email) {
+        _auditUidEmailCache.set(uid, email);
+        return email;
+      }
+      const authUser = await admin.auth().getUser(uid);
+      if (authUser?.email) {
+        _auditUidEmailCache.set(uid, authUser.email);
+        return authUser.email;
+      }
+    } catch {
+      // Non-critical lookup failure
+    }
+    return null;
+  }
+
   /**
    * Write an immutable audit log entry to Firestore.
    */
   async function writeAuditLog({ actorUid, actorEmail, action, targetUid, payload = {} }) {
     try {
+      let resolvedEmail = actorEmail || null;
+      if (!resolvedEmail && actorUid) {
+        resolvedEmail = await resolveEmailForUid(actorUid);
+      } else if (resolvedEmail && actorUid) {
+        _auditUidEmailCache.set(actorUid, resolvedEmail);
+      }
+
       await db.collection('admin_audit_log').add({
         actorUid,
-        actorEmail: actorEmail || null,
+        actorEmail: resolvedEmail,
         action,
         targetUid: targetUid || null,
         payload,
@@ -1269,10 +1300,21 @@ module.exports = function adminRoutes(verifyToken, requireAdmin) {
       query = query.limit(maxItems);
 
       const snap = await query.get();
-      const logs = snap.docs.map(d => ({
+      const rawLogs = snap.docs.map(d => ({
         id: d.id,
         ...d.data(),
         timestamp: d.data().timestamp?.toDate?.()?.toISOString() || null,
+      }));
+
+      // Resolve any missing actorEmail values from cached UID -> email lookups
+      const missingActorUids = [...new Set(rawLogs.filter(l => !l.actorEmail && l.actorUid).map(l => l.actorUid))];
+      if (missingActorUids.length > 0) {
+        await Promise.all(missingActorUids.map(uid => resolveEmailForUid(uid)));
+      }
+
+      const logs = rawLogs.map(l => ({
+        ...l,
+        actorEmail: l.actorEmail || (l.actorUid ? _auditUidEmailCache.get(l.actorUid) || null : null),
       }));
 
       res.json({ success: true, logs, count: logs.length });

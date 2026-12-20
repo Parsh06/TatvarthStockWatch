@@ -1818,6 +1818,7 @@ export default function AdminPage() {
       {activeTab === 'audit' && (
         <AdminAuditTable
           logs={auditLogs}
+          users={users}
           loading={loading}
           onRefresh={fetchAuditLogs}
         />

@@ -133,6 +133,7 @@ async function runTests() {
   console.log('==================================================================');
 
   const configRef = db.collection('system_meta').doc('platform_config');
+  const testStartTime = new Date();
   const origConfigSnap = await configRef.get();
   const origConfigExists = origConfigSnap.exists;
   const origConfigData = origConfigExists ? origConfigSnap.data() : null;
@@ -492,6 +493,24 @@ async function runTests() {
       setCadenceOverrideInMemory(origConfigData?.cadenceConfig || { mode: 'AUTO', windowMinutes: {} });
       invalidatePlatformConfigCache();
       await invalidateEntitlementCache(NON_ADMIN_UID).catch(() => {});
+
+      // Clean synthetic audit log rows generated during this test run
+      const testAuditSnap = await db.collection('admin_audit_log')
+        .where('timestamp', '>=', admin.firestore.Timestamp.fromDate(testStartTime))
+        .get()
+        .catch(() => ({ docs: [] }));
+      const batchDeletes = testAuditSnap.docs
+        .filter(d => {
+          const data = d.data();
+          const t = data.targetUid || '';
+          return data.actorUid === ADMIN_UID && (
+            t === CTRL_USER_UID ||
+            t === delUserUid ||
+            t === 'system'
+          );
+        })
+        .map(d => d.ref.delete().catch(() => {}));
+      if (batchDeletes.length) await Promise.all(batchDeletes);
     } catch (cleanErr) {
       console.warn('[Cleanup Warning]', cleanErr.message);
     }

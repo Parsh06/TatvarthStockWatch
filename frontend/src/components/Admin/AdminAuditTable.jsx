@@ -90,6 +90,41 @@ const ACTION_CONFIG = {
     color: 'text-teal-700 bg-teal-50 border-teal-200 dark:text-teal-400 dark:bg-teal-500/15 dark:border-teal-500/30',
     icon: Cpu,
   },
+  RESET_REDIS_CIRCUIT_BREAKER: {
+    label: 'Reset Redis Circuit',
+    color: 'text-teal-700 bg-teal-50 border-teal-200 dark:text-teal-400 dark:bg-teal-500/15 dark:border-teal-500/30',
+    icon: Cpu,
+  },
+  ADMIN_DIRECT_NOTIFY: {
+    label: 'Direct Notice',
+    color: 'text-sky-700 bg-sky-50 border-sky-200 dark:text-sky-400 dark:bg-sky-500/15 dark:border-sky-500/30',
+    icon: Bell,
+  },
+  DELETE_USER_FAMILY_PAN: {
+    label: 'Removed Family PAN',
+    color: 'text-amber-800 bg-amber-50 border-amber-200 dark:text-amber-400 dark:bg-amber-500/15 dark:border-amber-500/30',
+    icon: Trash2,
+  },
+  UPDATE_USER_PREFS: {
+    label: 'Updated User Prefs',
+    color: 'text-blue-700 bg-blue-50 border-blue-200 dark:text-blue-400 dark:bg-primary/15 dark:border-primary/30',
+    icon: SlidersHorizontal,
+  },
+  RESET_USER_AI_QUOTA: {
+    label: 'Reset AI Quota',
+    color: 'text-amber-800 bg-amber-50 border-amber-200 dark:text-amber-400 dark:bg-amber-500/15 dark:border-amber-500/30',
+    icon: Cpu,
+  },
+  PERMANENT_DELETE_USER: {
+    label: 'Permanent Delete',
+    color: 'text-rose-700 bg-rose-50 border-rose-200 dark:text-danger dark:bg-danger/15 dark:border-danger/30',
+    icon: Trash2,
+  },
+  BASKET_MODERATED_DELETE: {
+    label: 'Moderated Basket',
+    color: 'text-rose-700 bg-rose-50 border-rose-200 dark:text-danger dark:bg-danger/15 dark:border-danger/30',
+    icon: Trash2,
+  },
 }
 
 /**
@@ -97,26 +132,41 @@ const ACTION_CONFIG = {
  *
  * Stitch-redesigned Audit Trail table:
  * - Dark obsidian (#16161D) & porcelain light (#F1F5F9) column headers
+ * - Resolves actorUid & targetUid against loaded user emails cleanly
  * - Responsive mobile cards (< md) + desktop audit table (md+)
  */
-export default function AdminAuditTable({ logs = [], loading = false, onRefresh }) {
+export default function AdminAuditTable({ logs = [], users = [], loading = false, onRefresh }) {
   const [actionFilter, setActionFilter] = useState('ALL')
   const [searchTerm, setSearchTerm] = useState('')
+
+  const emailByUid = useMemo(() => {
+    const map = {}
+    users.forEach((u) => {
+      if (u?.uid) map[u.uid] = u.email || u.displayName || u.uid
+    })
+    return map
+  }, [users])
+
+  const resolveActor = (log) =>
+    log.actorEmail || (log.actorUid && emailByUid[log.actorUid]) || log.actorUid || 'System'
 
   const filteredLogs = useMemo(() => {
     return logs.filter((log) => {
       if (actionFilter !== 'ALL' && log.action !== actionFilter) return false
       if (!searchTerm.trim()) return true
       const q = searchTerm.toLowerCase()
+      const actorResolved = (log.actorEmail || (log.actorUid && emailByUid[log.actorUid]) || '').toLowerCase()
+      const targetResolved = (log.targetUid && emailByUid[log.targetUid] || '').toLowerCase()
       return (
-        (log.actorEmail || '').toLowerCase().includes(q) ||
+        actorResolved.includes(q) ||
+        targetResolved.includes(q) ||
         (log.targetUid || '').toLowerCase().includes(q) ||
         (log.actorUid || '').toLowerCase().includes(q) ||
         (log.action || '').toLowerCase().includes(q) ||
         JSON.stringify(log.payload || {}).toLowerCase().includes(q)
       )
     })
-  }, [logs, actionFilter, searchTerm])
+  }, [logs, emailByUid, actionFilter, searchTerm])
 
   const handleExportCsv = () => {
     if (!filteredLogs.length) {
@@ -262,8 +312,8 @@ export default function AdminAuditTable({ logs = [], loading = false, onRefresh 
                       <td className="px-4 py-3 whitespace-nowrap">
                         <div className="flex items-center gap-1.5">
                           <User className="w-3.5 h-3.5 text-textMuted/60 shrink-0" />
-                          <span className="font-medium text-textPrimary truncate max-w-[180px]">
-                            {log.actorEmail || log.actorUid || 'System'}
+                          <span className="font-medium text-textPrimary truncate max-w-[200px]" title={log.actorUid || ''}>
+                            {resolveActor(log)}
                           </span>
                         </div>
                       </td>
@@ -282,8 +332,8 @@ export default function AdminAuditTable({ logs = [], loading = false, onRefresh 
 
                       <td className="px-4 py-3 whitespace-nowrap font-mono text-[11px] text-textMuted">
                         {log.targetUid ? (
-                          <span title={log.targetUid} className="truncate max-w-[120px] inline-block">
-                            {log.targetUid.slice(0, 10)}…
+                          <span title={log.targetUid} className="truncate max-w-[160px] inline-block">
+                            {emailByUid[log.targetUid] || (log.targetUid.length > 14 ? `${log.targetUid.slice(0, 12)}…` : log.targetUid)}
                           </span>
                         ) : (
                           '—'
@@ -334,7 +384,7 @@ export default function AdminAuditTable({ logs = [], loading = false, onRefresh 
                     </span>
                   </div>
                   <p className="text-xs font-medium text-textPrimary truncate">
-                    Actor: {log.actorEmail || log.actorUid || 'System'}
+                    Actor: {resolveActor(log)}
                   </p>
                   <pre className="text-[10px] font-mono bg-slate-100 dark:bg-[#09090B] border border-slate-200 dark:border-zinc-800 text-slate-700 dark:text-zinc-300 px-2.5 py-1.5 rounded-lg overflow-x-auto">
                     {JSON.stringify(log.payload || {})}
