@@ -103,7 +103,7 @@ export default function OFSPage() {
           setSnapshotDate(new Date(res.scrapedAt));
         }
         setIsStaleData(!!res.stale);
-        setConsecutiveFailures(0);
+        setConsecutiveFailures(typeof res.consecutiveFailures === 'number' ? res.consecutiveFailures : 0);
       }
     } catch (err) {
       console.error(err);
@@ -239,11 +239,16 @@ export default function OFSPage() {
     return [...ofsList].sort((a, b) => (parseFloat(b.subscription) || 0) - (parseFloat(a.subscription) || 0))[0];
   }, [ofsList]);
 
-  // Humane Sync Elapsed Time computation
+  // Humane Sync Elapsed Time computation (uses scrapedAt when snapshot is stale so stale age is never hidden)
+  const effectiveSyncDate = useMemo(() => {
+    if (isStaleData && snapshotDate) return snapshotDate;
+    return lastClientSync || snapshotDate;
+  }, [isStaleData, snapshotDate, lastClientSync]);
+
   const clientSecondsAgo = useMemo(() => {
-    if (!lastClientSync) return 0;
-    return Math.max(0, Math.floor((nowTime - lastClientSync.getTime()) / 1000));
-  }, [lastClientSync, nowTime]);
+    if (!effectiveSyncDate) return 0;
+    return Math.max(0, Math.floor((nowTime - effectiveSyncDate.getTime()) / 1000));
+  }, [effectiveSyncDate, nowTime]);
 
   const formattedSyncTime = useMemo(() => {
     return formatTimeAgo(clientSecondsAgo);
@@ -329,20 +334,15 @@ export default function OFSPage() {
 
             <div className="flex flex-wrap items-center gap-2 mb-3">
 
-              {consecutiveFailures > 2 ? (
+              {isStaleData || consecutiveFailures > 0 ? (
                 <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-500/25 bg-amber-500/10 px-2.5 py-1 text-[10px] sm:text-[11px] font-bold text-amber-600 dark:text-amber-400">
                   <AlertTriangle className="w-3.5 h-3.5" />
-                  Sync delayed
+                  {consecutiveFailures > 2 ? 'Sync delayed' : 'Exchange Snapshot'}
                 </span>
               ) : hasOpenIssue ? (
                 <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/25 bg-emerald-500/10 px-2.5 py-1 text-[10px] sm:text-[11px] font-bold text-emerald-600 dark:text-emerald-400">
                   <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
                   Live Market Feed
-                </span>
-              ) : isStaleData ? (
-                <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-black/5 dark:bg-white/5 px-2.5 py-1 text-[10px] sm:text-[11px] font-semibold text-textMuted">
-                  <Layers className="w-3.5 h-3.5 text-primary" />
-                  Exchange Snapshot
                 </span>
               ) : (
                 <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/25 bg-emerald-500/10 px-2.5 py-1 text-[10px] sm:text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">
@@ -353,7 +353,7 @@ export default function OFSPage() {
 
               <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-black/5 dark:bg-white/5 px-2.5 py-1 text-[10px] sm:text-[11px] font-semibold text-textMuted">
                 <Clock className="w-3.5 h-3.5 text-primary" />
-                Updated {formattedSyncTime}
+                {isStaleData ? `Snapshot ${formattedSyncTime}` : `Updated ${formattedSyncTime}`}
               </span>
 
               <span className="hidden sm:inline-flex items-center gap-1.5 rounded-full border border-border bg-black/5 dark:bg-white/5 px-2.5 py-1 text-[10px] font-semibold text-textMuted">
@@ -1099,7 +1099,7 @@ export default function OFSPage() {
                     <td className="px-4 py-4 text-right">
 
                       {ofs.subscription &&
-                      ofs.subscription !== 'N/A' ? (
+                      !['N/A', '-', '—'].includes(String(ofs.subscription).trim()) ? (
 
                         <div className="inline-flex flex-col items-end">
 
@@ -1811,7 +1811,7 @@ export default function OFSPage() {
                         );
 
                         const isPass =
-                          row.cutoffStatus === 'PASS';
+                          String(row.cutoffStatus || '').trim().toUpperCase().startsWith('PASS');
 
                         const isCutoff =
                           (cleanCutoffPriceStr &&

@@ -191,7 +191,11 @@ module.exports = function marketRoutes(verifyToken) {
           data: [],
         };
       }
-      res.setHeader('Cache-Control', 'public, max-age=30, stale-while-revalidate=60');
+      if (force || snapshot.stale) {
+        res.setHeader('Cache-Control', 'private, no-cache, no-store, must-revalidate');
+      } else {
+        res.setHeader('Cache-Control', 'public, max-age=30, stale-while-revalidate=60');
+      }
       res.json(snapshot);
     } catch (err) {
       console.error('Failed to fetch OFS data:', err.message);

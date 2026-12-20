@@ -48,18 +48,59 @@ async function runTests() {
     process.exit(1);
   }
 
-  // ── TEST 2: OFS Scraper Fail-Safe Guarantee ───────────────────────────────
-  console.log('\n2. Testing OFS Scraper Fail-Safe & Snapshot Recovery...');
+  // ── TEST 2: OFS Scraper Fail-Safe, Column Mapping & Status Normalization ──
+  console.log('\n2. Testing OFS Scraper Fail-Safe, Bid-Book Columns & Snapshot Statuses...');
   try {
-    const { fetchOfsList, getLatestOfs } = require('../lib/ofsScraper');
-    const ofsRes = await fetchOfsList();
+    const cheerio = require('cheerio');
+    const { fetchOfsList, fetchOfsDetail, parseOfsListHtml, parseBidBookTable, recomputeSnapshotStatuses } = require('../lib/ofsScraper');
+    const ofsRes = await fetchOfsList({ forceRefresh: true });
 
     assert(ofsRes && typeof ofsRes === 'object', 'OFS response must be an object');
     assert(Array.isArray(ofsRes.data), 'OFS data must be an array');
     assert(typeof ofsRes.total === 'number', 'OFS total must be a number');
     assert(typeof ofsRes.stale === 'boolean', 'OFS stale flag must be boolean');
+    assert(ofsRes.data.length > 0, 'OFS list should contain live or recent past OFS items');
 
-    pass(`fetchOfsList successfully executed without throwing (total=${ofsRes.total}, stale=${ofsRes.stale})`);
+    // Every historical offerDate < todayIST must never remain UPCOMING
+    const pastRow = recomputeSnapshotStatuses({
+      scrapedAt: '2026-12-06T10:00:00.000Z',
+      stale: true,
+      data: [{ id: 'sail-retail', scriptName: 'SAIL', offerDate: '2026-12-11', subscription: '-', status: 'UPCOMING', statusRaw: 'Upcoming' }]
+    }).data[0];
+    assert.strictEqual(pastRow.status, 'CLOSED', 'Historical snapshot item must recompute to CLOSED');
+    assert.strictEqual(pastRow.statusRaw, 'Closed', 'Historical snapshot statusRaw must recompute to Closed');
+    assert.strictEqual(pastRow.subscription, 'N/A', 'Dash placeholder must normalize to N/A');
+
+    // 4-column single-exchange bid book must NOT duplicate Total into nseQty or shift Cut-off
+    const $4 = cheerio.load(`
+      <table>
+        <thead><tr><th>Price</th><th>BSE</th><th>Total</th><th>Cut-off</th></tr></thead>
+        <tbody>
+          <tr><td>₹51.00</td><td>1,86,731</td><td>1,86,731</td><td>FAIL</td></tr>
+          <tr><td>₹51.01 Cut-off ✓</td><td>1,27,821</td><td>1,27,821</td><td>PASS ~52% allotted</td></tr>
+        </tbody>
+      </table>
+    `);
+    const parsed4 = parseBidBookTable($4, $4('table').first());
+    assert.strictEqual(parsed4.length, 2, '4-col bid book must parse 2 rows');
+    assert.strictEqual(parsed4[0].bseQty, '1,86,731');
+    assert.strictEqual(parsed4[0].nseQty, '—', 'BSE-only 4-col table must keep nseQty as —');
+    assert.strictEqual(parsed4[0].totalQty, '1,86,731');
+    assert.strictEqual(parsed4[0].cutoffStatus, 'FAIL');
+    assert.strictEqual(parsed4[1].cutoffStatus, 'PASS ~52% allotted');
+
+    // Live detail check on 4-col Cian & 5-col SAIL
+    const cianDetail = await fetchOfsDetail('cian-healthcare-retail-dec-2026', { forceRefresh: true });
+    assert.strictEqual(cianDetail.summary.floorPrice, '₹51.00');
+    assert.strictEqual(cianDetail.summary.cutoffPrice, '₹51.01');
+    assert(cianDetail.summary.totalBids > 0, 'Single-exchange OFS totalBids must be > 0');
+    assert.strictEqual(cianDetail.summary.nseBids, 0, 'BSE-only OFS nseBids must be 0');
+
+    const sailDetail = await fetchOfsDetail('sail-retail-dec-2026', { forceRefresh: true });
+    assert.strictEqual(sailDetail.summary.floorPrice, '₹155.75', 'SAIL floor price must not match news dates like 11');
+    assert(sailDetail.summary.nseBids > 0 && sailDetail.summary.bseBids > 0, 'Dual-exchange SAIL OFS must capture both BSE & NSE bids');
+
+    pass(`OFS Scraper verified cleanly (list=${ofsRes.total}, Cian floor=${cianDetail.summary.floorPrice}, SAIL floor=${sailDetail.summary.floorPrice})`);
   } catch (err) {
     fail('OFS scraper fail-safe test failed', err);
     process.exit(1);
