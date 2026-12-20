@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from 'react'
+import { createPortal } from 'react-dom'
 import { useDropzone } from 'react-dropzone'
 import { X, Upload, Download, CheckCircle, AlertTriangle, XCircle } from 'lucide-react'
 import clsx from 'clsx'
@@ -91,10 +92,10 @@ export default function BulkUploadModal({ isOpen, onClose }) {
 
   if (!isOpen) return null
 
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-      <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={onClose} />
-      <div className="relative bg-surface border border-border rounded-2xl w-full max-w-2xl shadow-2xl">
+  return createPortal(
+    <div className="fixed inset-0 z-[70] flex items-center justify-center p-4">
+      <div className="fixed inset-0 bg-black/65 backdrop-blur-sm" onClick={onClose} />
+      <div className="relative z-10 bg-white dark:bg-[#121217] border border-slate-200 dark:border-zinc-800 rounded-3xl w-full max-w-2xl shadow-2xl max-h-[90dvh] flex flex-col overflow-hidden">
         <div className="flex items-center justify-between px-6 py-4 border-b border-border">
           <div>
             <h2 className="font-semibold text-textPrimary">Bulk Upload Scripts</h2>
@@ -112,7 +113,7 @@ export default function BulkUploadModal({ isOpen, onClose }) {
           ))}
         </div>
 
-        <div className="p-6">
+        <div className="p-6 overflow-y-auto overscroll-contain flex-1 min-h-0">
           {step === 1 && (
             <div className="space-y-4">
               <div className="flex items-center justify-between">
@@ -166,8 +167,8 @@ export default function BulkUploadModal({ isOpen, onClose }) {
               <div className="border border-border rounded-lg overflow-hidden">
                 <div className="overflow-y-auto max-h-64">
                   <table className="w-full text-xs">
-                    <thead className="bg-background sticky top-0">
-                      <tr className="text-textMuted">
+                    <thead className="bg-slate-100 dark:bg-[#16161D] sticky top-0 z-10 border-b border-slate-200 dark:border-zinc-800">
+                      <tr className="text-slate-600 dark:text-zinc-400 text-[11px] uppercase tracking-wider">
                         <th className="px-3 py-2 text-left w-8">#</th>
                         <th className="px-3 py-2 text-left">Script Name</th>
                         <th className="px-3 py-2 text-left">LTD Code</th>
@@ -243,6 +244,7 @@ export default function BulkUploadModal({ isOpen, onClose }) {
           )}
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   )
 }

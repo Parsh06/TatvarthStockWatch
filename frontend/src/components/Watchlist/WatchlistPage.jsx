@@ -1,6 +1,6 @@
 import { useState, useMemo, useEffect, useRef, useCallback } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Plus, Upload, Search, Trash2, Star, Zap, X, ExternalLink, FileText, Mail, RefreshCw, TrendingUp, Clock, Download, Share2, Crown } from 'lucide-react'
+import { Plus, Upload, Search, Trash2, Star, Zap, X, ExternalLink, FileText, Mail, RefreshCw, TrendingUp, Clock, Download, Share2, Crown, LayoutGrid, List, Layers, Bell } from 'lucide-react'
 import clsx from 'clsx'
 import { useAuth } from '../../contexts/AuthContext'
 import { useWatchlist } from '../../hooks/useWatchlist'
@@ -81,6 +81,7 @@ export default function WatchlistPage() {
   const [search, setSearch]           = useState('')
   const [exchange, setExchange]       = useState('')
   const [sort, setSort]               = useState('recent')
+  const [viewMode, setViewMode]       = useState('grid') // 'grid' | 'table'
   const [addOpen, setAddOpen]         = useState(false)
   const [bulkOpen, setBulkOpen]       = useState(false)
   const [shareBasketOpen, setShareBasketOpen] = useState(false)
@@ -280,122 +281,188 @@ export default function WatchlistPage() {
   }
 
   return (
-    <PageTransition className="space-y-6">
-      {/* ── Global Cron Status ── */}
-      {(cronStatus?.lastRun || lastFetched) && (
-        <div className="flex items-center gap-2 px-3 py-2 bg-amber-500/10 border border-amber-500/20 rounded-xl text-xs text-amber-500/90 shadow-sm animate-fade-in-up">
-          <Clock className="w-3.5 h-3.5 shrink-0" />
-          <span>Announcements fetched: <strong>{fmtTime(cronStatus?.lastRun || lastFetched)}</strong></span>
-        </div>
-      )}
-
-      {/* ── Header ── */}
-      <div className="flex flex-col gap-3">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex items-center gap-3 flex-wrap">
-            <h1 className="text-xl font-semibold text-textPrimary">My Watchlist</h1>
-            <div className="flex items-center gap-2">
-              <span className={clsx(
-                "px-2.5 py-1 text-xs font-semibold rounded-full border flex items-center gap-1.5 transition-colors",
-                isWatchlistFull
-                  ? "bg-amber-500/15 text-amber-400 border-amber-500/30"
-                  : "bg-primary/15 text-primary border-primary/20"
-              )}>
-                <span>{watchlist.length} / {maxWL === Infinity ? '∞' : maxWL} scrips</span>
-                {isWatchlistFull && (
-                  <span className="text-[10px] font-bold uppercase bg-amber-500/20 text-amber-300 px-1.5 py-0.5 rounded">
-                    Limit Reached
+    <PageTransition className="space-y-5">
+      {/* ── Institutional Watchlist Hero Card ── */}
+      <div className="bg-white dark:bg-[#121217] border border-slate-200 dark:border-zinc-800 rounded-2xl p-5 sm:p-6 shadow-sm">
+        <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4">
+          <div className="space-y-2">
+            <div className="flex items-center gap-2.5 flex-wrap">
+              <div className="w-9 h-9 rounded-xl bg-amber-500/10 border border-amber-500/25 flex items-center justify-center shrink-0">
+                <Star className="w-4 h-4 text-amber-500" />
+              </div>
+              <div>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h1 className="text-xl sm:text-2xl font-display font-bold text-slate-900 dark:text-zinc-100 tracking-tight">
+                    My Watchlist
+                  </h1>
+                  <span className={clsx(
+                    'px-2.5 py-0.5 text-xs font-mono font-semibold rounded-full border inline-flex items-center gap-1.5',
+                    isWatchlistFull
+                      ? 'bg-amber-50 dark:bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-500/30'
+                      : 'bg-blue-50 dark:bg-blue-500/15 text-blue-700 dark:text-blue-300 border-blue-200 dark:border-blue-500/30'
+                  )}>
+                    <span>{watchlist.length} / {maxWL === Infinity ? '∞' : maxWL} scrips</span>
+                    {isWatchlistFull && (
+                      <span className="text-[10px] font-sans font-bold uppercase bg-amber-500/20 px-1.5 py-0.2 rounded">
+                        Full
+                      </span>
+                    )}
                   </span>
-                )}
-              </span>
-              {isWatchlistFull && (
-                <button
-                  onClick={() => setUpgradeModal({
-                    open: true,
-                    title: 'Expand Watchlist Capacity',
-                    message: `You've filled all ${maxWL} watchlist slots on your ${plan?.toUpperCase()} plan. Upgrade to Pro for 50 scrips or Premium for unlimited monitoring.`,
-                    targetTier: 'pro'
-                  })}
-                  className="flex items-center gap-1 px-2.5 py-1 text-xs font-medium bg-amber-500/15 hover:bg-amber-500/25 text-amber-400 border border-amber-500/30 rounded-full transition shadow-sm"
-                >
-                  <Crown className="w-3.5 h-3.5 text-amber-400" />
-                  <span>Upgrade</span>
-                </button>
-              )}
+                  {isWatchlistFull && (
+                    <button
+                      onClick={() => setUpgradeModal({
+                        open: true,
+                        title: 'Expand Watchlist Capacity',
+                        message: `You've filled all ${maxWL} watchlist slots on your ${plan?.toUpperCase()} plan. Upgrade to Pro for 50 scrips or Premium for unlimited monitoring.`,
+                        targetTier: 'pro'
+                      })}
+                      className="inline-flex items-center gap-1 px-2.5 py-0.5 text-xs font-semibold bg-amber-50 hover:bg-amber-100 dark:bg-amber-500/15 dark:hover:bg-amber-500/25 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-500/30 rounded-full transition"
+                    >
+                      <Crown className="w-3 h-3" />
+                      <span>Upgrade</span>
+                    </button>
+                  )}
+                </div>
+                <div className="flex items-center gap-3 mt-1 flex-wrap text-xs text-slate-500 dark:text-zinc-400">
+                  <span>Real-time BSE &amp; NSE equity tracking across corporate filings</span>
+                  {(cronStatus?.lastRun || lastFetched) && (
+                    <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-emerald-50 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-500/20 font-mono text-[11px]">
+                      <Clock className="w-3 h-3 shrink-0" />
+                      Synced {fmtTime(cronStatus?.lastRun || lastFetched)}
+                    </span>
+                  )}
+                </div>
+              </div>
             </div>
           </div>
 
-          {/* Action buttons — wrap on mobile */}
+          {/* Action Toolbar */}
           <div className="flex items-center gap-2 flex-wrap">
             <button
               onClick={() => handleTrigger(false)}
               disabled={triggering}
               className={clsx(
-                'flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-semibold border transition',
+                'inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold border transition',
                 triggering
-                  ? 'bg-amber-500/10 border-amber-500/30 text-amber-400 cursor-wait'
-                  : 'bg-amber-500/15 hover:bg-amber-500/25 text-amber-400 border-amber-500/30'
+                  ? 'bg-amber-50 dark:bg-amber-500/10 border-amber-200 dark:border-amber-500/30 text-amber-700 dark:text-amber-400 cursor-wait'
+                  : 'bg-amber-50 hover:bg-amber-100 dark:bg-amber-500/15 dark:hover:bg-amber-500/25 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-500/30'
               )}
             >
               {triggering
-                ? <div className="w-4 h-4 border-2 border-amber-400 border-t-transparent rounded-full animate-spin" />
-                : <Zap className="w-4 h-4" />
+                ? <div className="w-3.5 h-3.5 border-2 border-amber-500 border-t-transparent rounded-full animate-spin" />
+                : <Zap className="w-3.5 h-3.5" />
               }
-              {triggering ? 'Fetching...' : 'Fetch Latest Data'}
+              <span>{triggering ? 'Fetching...' : 'Fetch Latest'}</span>
             </button>
-            <button onClick={handleOpenBulk}
-              className="flex items-center gap-1.5 px-3 py-2 bg-sky-50 hover:bg-sky-100 text-sky-800 border border-sky-200 dark:bg-sky-500/10 dark:hover:bg-sky-500/20 dark:text-sky-400 dark:border-sky-500/25 rounded-lg text-sm font-medium transition shadow-sm">
-              <Upload className="w-4 h-4" />
-              <span className="hidden sm:inline">Bulk Add</span>
+
+            <button
+              onClick={handleOpenAdd}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-primary hover:bg-primary/90 text-white rounded-xl text-xs sm:text-sm font-semibold transition shadow-sm"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Add Script</span>
             </button>
-            <button onClick={handleShareBasket}
+
+            <button
+              onClick={handleOpenBulk}
+              className="inline-flex items-center gap-1.5 px-3 py-2 bg-slate-50 hover:bg-slate-100 dark:bg-[#09090B] dark:hover:bg-zinc-800/80 text-slate-700 dark:text-zinc-200 border border-slate-200 dark:border-zinc-800 rounded-xl text-xs sm:text-sm font-medium transition"
+            >
+              <Upload className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400" />
+              <span className="hidden sm:inline">Bulk Import</span>
+            </button>
+
+            <button
+              onClick={handleShareBasket}
               disabled={watchlist.length === 0}
               title="Share your watchlist via public link"
-              className="flex items-center gap-1.5 px-3 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 dark:bg-emerald-500/10 dark:hover:bg-emerald-500/20 dark:text-emerald-400 dark:border-emerald-500/25 rounded-lg text-sm font-medium transition disabled:opacity-50 shadow-sm">
-              <Share2 className="w-4 h-4" />
-              <span className="hidden sm:inline">Share Watchlist</span>
+              className="inline-flex items-center gap-1.5 px-3 py-2 bg-slate-50 hover:bg-slate-100 dark:bg-[#09090B] dark:hover:bg-zinc-800/80 text-slate-700 dark:text-zinc-200 border border-slate-200 dark:border-zinc-800 rounded-xl text-xs sm:text-sm font-medium transition disabled:opacity-45"
+            >
+              <Share2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+              <span className="hidden sm:inline">Share</span>
             </button>
-            <button onClick={handleOpenAdd}
-              className="flex items-center gap-1.5 px-3 py-2 bg-primary hover:bg-primary/90 text-white rounded-lg text-sm font-medium transition shadow-sm">
-              <Plus className="w-4 h-4" />
-              <span className="hidden sm:inline">Add Script</span>
-            </button>
-            <button onClick={() => setClearConfirm(true)}
-              disabled={watchlist.length === 0}
-              className="flex items-center gap-1.5 px-3 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 dark:bg-red-500/10 dark:hover:bg-red-500/20 dark:text-red-500 dark:border-transparent rounded-lg text-sm font-medium transition disabled:opacity-50 shadow-sm">
-              <Trash2 className="w-4 h-4" />
-              <span className="hidden sm:inline">Clear All</span>
-            </button>
+
             <button
               onClick={() => { setBulkMode(!bulkMode); setSelected(new Set()) }}
               className={clsx(
-                'px-3 py-2 text-sm font-medium rounded-lg border transition shadow-sm',
-                bulkMode ? 'bg-primary/20 border-primary text-primary' : 'bg-slate-100 dark:bg-surface border-slate-200 dark:border-border text-textMuted hover:text-textPrimary'
+                'px-3 py-2 text-xs sm:text-sm font-medium rounded-xl border transition',
+                bulkMode
+                  ? 'bg-primary/15 border-primary/40 text-primary'
+                  : 'bg-slate-50 hover:bg-slate-100 dark:bg-[#09090B] dark:hover:bg-zinc-800/80 border-slate-200 dark:border-zinc-800 text-slate-700 dark:text-zinc-300'
               )}
             >
               {bulkMode ? 'Cancel' : 'Select'}
             </button>
-            <a href="/api/watchlist/export" download
-               onClick={handleExportCsv}
-               className={clsx(
-                 "flex items-center gap-1.5 px-3 py-2 border rounded-lg text-sm transition shadow-sm",
-                 planLimits?.canExportCsv
-                   ? "bg-slate-100 dark:bg-surface border-slate-200 dark:border-border text-textMuted hover:text-textPrimary hover:border-primary/40"
-                   : "border-amber-300 dark:border-amber-500/30 text-amber-800 dark:text-amber-400 bg-amber-50 dark:bg-amber-500/5 hover:bg-amber-100 dark:hover:bg-amber-500/15"
-               )}
-               title={planLimits?.canExportCsv ? "Export watchlist to CSV" : "Pro Feature: Export to CSV"}>
-              <Download className="w-4 h-4" />
+
+            <a
+              href="/api/watchlist/export"
+              download
+              onClick={handleExportCsv}
+              className={clsx(
+                'inline-flex items-center gap-1.5 px-3 py-2 border rounded-xl text-xs sm:text-sm font-medium transition',
+                planLimits?.canExportCsv
+                  ? 'bg-slate-50 hover:bg-slate-100 dark:bg-[#09090B] dark:hover:bg-zinc-800/80 border-slate-200 dark:border-zinc-800 text-slate-700 dark:text-zinc-300'
+                  : 'border-amber-200 dark:border-amber-500/30 text-amber-700 dark:text-amber-400 bg-amber-50 dark:bg-amber-500/10 hover:bg-amber-100 dark:hover:bg-amber-500/15'
+              )}
+              title={planLimits?.canExportCsv ? 'Export watchlist to CSV' : 'Pro Feature: Export to CSV'}
+            >
+              <Download className="w-3.5 h-3.5" />
               {!planLimits?.canExportCsv && <span className="text-[10px] font-bold uppercase">PRO</span>}
             </a>
-            <a href="/api/email-preview" target="_blank" rel="noopener noreferrer"
-               className="flex items-center gap-1.5 px-3 py-2 border border-slate-200 dark:border-border bg-slate-100 dark:bg-surface text-textMuted hover:text-textPrimary hover:border-primary/40 rounded-lg text-sm transition shadow-sm"
-               title="Email preview">
+
+            <a
+              href="/api/email-preview"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center justify-center p-2 border border-slate-200 dark:border-zinc-800 bg-slate-50 hover:bg-slate-100 dark:bg-[#09090B] dark:hover:bg-zinc-800/80 text-slate-600 dark:text-zinc-300 rounded-xl transition"
+              title="Email Digest Preview"
+            >
               <Mail className="w-4 h-4" />
             </a>
+
+            <button
+              onClick={() => setClearConfirm(true)}
+              disabled={watchlist.length === 0}
+              title="Clear entire watchlist"
+              className="inline-flex items-center gap-1.5 px-3 py-2 bg-rose-50 hover:bg-rose-100 dark:bg-rose-500/10 dark:hover:bg-rose-500/20 text-rose-700 dark:text-rose-400 border border-rose-200 dark:border-rose-500/25 rounded-xl text-xs sm:text-sm font-medium transition disabled:opacity-45"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span className="hidden xl:inline">Clear</span>
+            </button>
           </div>
         </div>
 
+        {/* 4-Card KPI Summary Strip */}
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mt-5 pt-4 border-t border-slate-100 dark:border-zinc-800/80">
+          <div className="bg-slate-50 dark:bg-[#09090B] border border-slate-200/80 dark:border-zinc-800 rounded-xl px-3.5 py-2.5 flex items-center justify-between">
+            <div>
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-zinc-400">Monitored Scrips</p>
+              <p className="text-lg font-mono font-bold text-slate-900 dark:text-zinc-100 mt-0.5 tabular-nums">{watchlist.length}</p>
+            </div>
+            <Star className="w-4 h-4 text-amber-500 shrink-0" />
+          </div>
+          <div className="bg-slate-50 dark:bg-[#09090B] border border-slate-200/80 dark:border-zinc-800 rounded-xl px-3.5 py-2.5 flex items-center justify-between">
+            <div>
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-zinc-400">Today&apos;s Filings</p>
+              <p className="text-lg font-mono font-bold text-emerald-600 dark:text-emerald-400 mt-0.5 tabular-nums">{storedAnnouncements.length}</p>
+            </div>
+            <Bell className="w-4 h-4 text-emerald-500 shrink-0" />
+          </div>
+          <div className="bg-slate-50 dark:bg-[#09090B] border border-slate-200/80 dark:border-zinc-800 rounded-xl px-3.5 py-2.5 flex items-center justify-between">
+            <div>
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-zinc-400">Active View</p>
+              <p className="text-lg font-mono font-bold text-slate-900 dark:text-zinc-100 mt-0.5 tabular-nums">{sorted.length}</p>
+            </div>
+            <LayoutGrid className="w-4 h-4 text-primary shrink-0" />
+          </div>
+          <div className="bg-slate-50 dark:bg-[#09090B] border border-slate-200/80 dark:border-zinc-800 rounded-xl px-3.5 py-2.5 flex items-center justify-between">
+            <div>
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-zinc-400">Custom Groups</p>
+              <p className="text-lg font-mono font-bold text-slate-900 dark:text-zinc-100 mt-0.5 tabular-nums">{groupNames.length}</p>
+            </div>
+            <Layers className="w-4 h-4 text-violet-500 shrink-0" />
+          </div>
         </div>
+      </div>
 
       {/* ── Bulk action bar ── */}
       {bulkMode && selected.size > 0 && (
@@ -408,40 +475,83 @@ export default function WatchlistPage() {
         </div>
       )}
 
-      {/* ── Filters ── */}
-      <div className="flex flex-col sm:flex-row gap-2 glass-panel p-2 rounded-2xl shadow-sm">
+      {/* ── Filters & View Switcher ── */}
+      <div className="bg-white dark:bg-[#121217] border border-slate-200 dark:border-zinc-800 rounded-2xl p-3 flex flex-col md:flex-row items-stretch md:items-center gap-2.5 shadow-sm">
         <div className="relative flex-1">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-textMuted" />
-          <input type="text" value={search} onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search by name or code…"
-            className="w-full bg-slate-100/90 dark:bg-black/20 border border-slate-200 dark:border-white/5 rounded-xl pl-9 pr-4 py-2.5 text-textPrimary placeholder:text-textMuted/60 focus:outline-none focus:ring-1 focus:ring-primary/50 text-sm shadow-sm transition-all" />
+          <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 dark:text-zinc-500" />
+          <input
+            type="text"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search by script name, BSE code, or NSE symbol..."
+            className="w-full bg-slate-50 dark:bg-[#09090B] border border-slate-200 dark:border-zinc-800 rounded-xl pl-10 pr-4 py-2 text-slate-900 dark:text-zinc-100 placeholder:text-slate-400 dark:placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-primary/30 text-sm transition"
+          />
         </div>
-        <select value={exchange} onChange={(e) => setExchange(e.target.value)}
-          className="bg-slate-100/90 dark:bg-black/20 border border-slate-200 dark:border-white/5 rounded-xl px-3 py-2.5 text-textPrimary focus:outline-none focus:ring-1 focus:ring-primary/50 text-sm shadow-sm cursor-pointer transition-all">
-          <option value="">All Exchanges</option>
-          <option value="BSE">BSE</option>
-          <option value="NSE">NSE</option>
-          <option value="BOTH">BOTH</option>
-        </select>
-        <select value={sort} onChange={(e) => setSort(e.target.value)}
-          className="bg-slate-100/90 dark:bg-black/20 border border-slate-200 dark:border-white/5 rounded-xl px-3 py-2.5 text-textPrimary focus:outline-none focus:ring-1 focus:ring-primary/50 text-sm shadow-sm cursor-pointer transition-all">
-          {SORT_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-        </select>
+        <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap">
+          <select
+            value={exchange}
+            onChange={(e) => setExchange(e.target.value)}
+            className="flex-1 sm:flex-none bg-slate-50 dark:bg-[#09090B] border border-slate-200 dark:border-zinc-800 rounded-xl px-3 py-2 text-slate-800 dark:text-zinc-200 focus:outline-none focus:ring-2 focus:ring-primary/30 text-sm cursor-pointer transition"
+          >
+            <option value="">All Exchanges</option>
+            <option value="BSE">BSE</option>
+            <option value="NSE">NSE</option>
+            <option value="BOTH">BOTH</option>
+          </select>
+          <select
+            value={sort}
+            onChange={(e) => setSort(e.target.value)}
+            className="flex-1 sm:flex-none bg-slate-50 dark:bg-[#09090B] border border-slate-200 dark:border-zinc-800 rounded-xl px-3 py-2 text-slate-800 dark:text-zinc-200 focus:outline-none focus:ring-2 focus:ring-primary/30 text-sm cursor-pointer transition"
+          >
+            {SORT_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+          </select>
+          <div className="flex items-center bg-slate-50 dark:bg-[#09090B] border border-slate-200 dark:border-zinc-800 rounded-xl p-1 shrink-0">
+            <button
+              type="button"
+              onClick={() => setViewMode('grid')}
+              title="Grid View"
+              className={clsx(
+                'p-1.5 rounded-lg transition',
+                viewMode === 'grid'
+                  ? 'bg-primary text-white shadow-sm'
+                  : 'text-slate-500 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100'
+              )}
+            >
+              <LayoutGrid className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('table')}
+              title="Table View"
+              className={clsx(
+                'p-1.5 rounded-lg transition',
+                viewMode === 'table'
+                  ? 'bg-primary text-white shadow-sm'
+                  : 'text-slate-500 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100'
+              )}
+            >
+              <List className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
       </div>
 
-      {/* ── Group tabs ── */}
+      {/* ── Group Tabs (Horizontally Scrollable) ── */}
       {groupNames.length > 0 && (
-        <div className="flex items-center gap-2 overflow-x-auto pb-1">
+        <div className="flex items-center gap-2 overflow-x-auto scrollbar-hide pb-1">
           <button
             onClick={() => setActiveGroup('')}
             className={clsx(
-              'shrink-0 flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium border transition hover:-translate-y-0.5 shadow-sm',
+              'shrink-0 flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs sm:text-sm font-medium border transition',
               activeGroup === ''
-                ? 'bg-primary/20 border-primary text-primary'
-                : 'bg-slate-100 dark:bg-white/5 border-slate-200 dark:border-white/10 text-textMuted hover:text-textPrimary hover:border-primary/40'
+                ? 'bg-primary text-white border-primary shadow-sm'
+                : 'bg-white dark:bg-[#121217] border-slate-200 dark:border-zinc-800 text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100 hover:border-primary/40'
             )}
           >
-            All <span className="text-xs opacity-70">{watchlist.length}</span>
+            <span>All</span>
+            <span className={clsx('text-[11px] font-mono px-1.5 py-0.2 rounded-full', activeGroup === '' ? 'bg-white/20 text-white' : 'bg-slate-100 dark:bg-zinc-800 text-slate-500 dark:text-zinc-400')}>
+              {watchlist.length}
+            </span>
           </button>
           {groupNames.map((g) => {
             const annCount = watchlist
@@ -453,17 +563,22 @@ export default function WatchlistPage() {
                 return sum + ids.size
               }, 0)
             return (
-              <button key={g} onClick={() => setActiveGroup(activeGroup === g ? '' : g)}
+              <button
+                key={g}
+                onClick={() => setActiveGroup(activeGroup === g ? '' : g)}
                 className={clsx(
-                  'shrink-0 flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium border transition hover:-translate-y-0.5 shadow-sm',
+                  'shrink-0 flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs sm:text-sm font-medium border transition',
                   activeGroup === g
-                    ? 'bg-primary/20 border-primary text-primary'
-                    : 'bg-white/5 border-white/10 text-textMuted hover:text-textPrimary hover:border-primary/40'
+                    ? 'bg-primary text-white border-primary shadow-sm'
+                    : 'bg-white dark:bg-[#121217] border-slate-200 dark:border-zinc-800 text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100 hover:border-primary/40'
                 )}
               >
-                {g} <span className="text-xs opacity-70">{groups[g]}</span>
+                <span>{g}</span>
+                <span className={clsx('text-[11px] font-mono', activeGroup === g ? 'text-white/80' : 'text-slate-400 dark:text-zinc-500')}>
+                  {groups[g]}
+                </span>
                 {annCount > 0 && (
-                  <span className="min-w-[18px] px-1 py-0.5 rounded-full text-[10px] font-bold bg-amber-400/20 text-amber-400">
+                  <span className="min-w-[18px] px-1.5 py-0.5 rounded-full text-[10px] font-mono font-bold bg-amber-100 dark:bg-amber-500/20 text-amber-700 dark:text-amber-300">
                     {annCount}
                   </span>
                 )}
@@ -473,20 +588,114 @@ export default function WatchlistPage() {
         </div>
       )}
 
-      {/* ── Script grid ── */}
+      {/* ── Script Grid or Institutional Table ── */}
       {loading ? (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
           {[1,2,3,4,5,6,7,8].map((i) => <SkeletonCard key={i} />)}
         </div>
       ) : sorted.length === 0 ? (
-        <EmptyState icon={Star}
+        <EmptyState
+          icon={Star}
           title={search || exchange || activeGroup ? 'No matching scripts' : 'Your watchlist is empty'}
           subtitle={search || exchange || activeGroup ? 'Try adjusting your filters' : 'Add your first script to start tracking announcements'}
           action={!search && !exchange && !activeGroup ? { label: 'Add Script', onClick: () => setAddOpen(true) } : undefined}
         />
+      ) : viewMode === 'table' ? (
+        <div className="bg-white dark:bg-[#121217] border border-slate-200 dark:border-zinc-800 rounded-2xl overflow-hidden shadow-sm">
+          <div className="px-4 py-2.5 border-b border-slate-200 dark:border-zinc-800 flex items-center justify-between text-xs text-slate-500 dark:text-zinc-400">
+            <span className="font-mono">{sorted.length} script{sorted.length !== 1 ? 's' : ''} displayed</span>
+            <span>Click any row to inspect filings &amp; edit notes</span>
+          </div>
+          <div className="overflow-auto max-h-[68vh] overscroll-contain">
+            <table className="w-full text-left border-collapse min-w-[680px]">
+              <thead className="sticky top-0 z-10 bg-slate-100 dark:bg-[#16161D] border-b border-slate-200 dark:border-zinc-800 text-[11px] font-semibold uppercase tracking-wider text-slate-600 dark:text-zinc-400">
+                <tr>
+                  {bulkMode && <th className="w-10 px-4 py-3 text-center">Sel</th>}
+                  <th className="px-4 py-3">Company / Script</th>
+                  <th className="px-4 py-3">Identifiers</th>
+                  <th className="px-4 py-3">Exchange</th>
+                  <th className="px-4 py-3">Group</th>
+                  <th className="px-4 py-3 text-right">Today&apos;s Filings</th>
+                  <th className="px-4 py-3">Latest Headline</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-zinc-800/80 text-sm">
+                {sorted.map((script) => {
+                  const code = script.ltdCode || script.bseCode || ''
+                  const sym  = script.symbol  || ''
+                  const bseSt = announcementsByCode[code] || {}
+                  const nseSt = announcementsByCode[sym]  || {}
+                  const mergedIds = new Set([...(bseSt.idSet || []), ...(nseSt.idSet || [])])
+                  const count = mergedIds.size
+                  const lastDate  = (bseSt.lastDate || '') > (nseSt.lastDate || '') ? bseSt.lastDate : (nseSt.lastDate || bseSt.lastDate)
+                  const lastSubject = (bseSt.lastDate || '') > (nseSt.lastDate || '') ? bseSt.lastSubject : (nseSt.lastSubject || bseSt.lastSubject)
+                  const isSel = selected.has(script.id)
+                  return (
+                    <tr
+                      key={script.id}
+                      onClick={() => bulkMode ? toggleSelect(script.id) : setDrawerScript(script)}
+                      className={clsx(
+                        'cursor-pointer transition-colors hover:bg-slate-50 dark:hover:bg-zinc-800/40',
+                        isSel && 'bg-primary/5 dark:bg-primary/10'
+                      )}
+                    >
+                      {bulkMode && (
+                        <td className="px-4 py-3 text-center">
+                          <input
+                            type="checkbox"
+                            checked={isSel}
+                            onChange={() => toggleSelect(script.id)}
+                            onClick={(e) => e.stopPropagation()}
+                            className="rounded border-slate-300 dark:border-zinc-700 text-primary focus:ring-primary/40"
+                          />
+                        </td>
+                      )}
+                      <td className="px-4 py-3 font-semibold text-slate-900 dark:text-zinc-100 max-w-[240px]">
+                        <div className="truncate">{script.scriptName || sym || code}</div>
+                        {script.notes && <div className="text-[11px] font-normal text-slate-400 dark:text-zinc-500 truncate mt-0.5">{script.notes}</div>}
+                      </td>
+                      <td className="px-4 py-3 font-mono text-xs text-slate-600 dark:text-zinc-300 whitespace-nowrap">
+                        {[sym, code].filter(Boolean).join(' · ') || '—'}
+                      </td>
+                      <td className="px-4 py-3">
+                        <span className="px-2 py-0.5 text-[11px] font-mono font-semibold rounded-md bg-slate-100 dark:bg-[#09090B] border border-slate-200 dark:border-zinc-800 text-slate-700 dark:text-zinc-300">
+                          {script.exchange || 'BSE'}
+                        </span>
+                      </td>
+                      <td className="px-4 py-3 text-xs text-slate-500 dark:text-zinc-400">
+                        {script.group || <span className="opacity-40">—</span>}
+                      </td>
+                      <td className="px-4 py-3 text-right">
+                        {count > 0 ? (
+                          <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-mono font-bold bg-amber-100 dark:bg-amber-500/20 text-amber-700 dark:text-amber-300">
+                            {count}
+                          </span>
+                        ) : (
+                          <span className="text-xs font-mono text-slate-400 dark:text-zinc-600">0</span>
+                        )}
+                      </td>
+                      <td className="px-4 py-3 text-xs text-slate-600 dark:text-zinc-400 max-w-[280px]">
+                        {lastSubject ? (
+                          <div>
+                            <p className="truncate text-slate-800 dark:text-zinc-200">{lastSubject}</p>
+                            {lastDate && <p className="text-[10px] font-mono text-slate-400 dark:text-zinc-500 mt-0.5">{fmtTime(lastDate)}</p>}
+                          </div>
+                        ) : (
+                          <span className="text-slate-400 dark:text-zinc-600">No filings today</span>
+                        )}
+                      </td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
       ) : (
         <>
-          <p className="text-xs text-textMuted/50">{sorted.length} script{sorted.length !== 1 ? 's' : ''} shown</p>
+          <div className="flex items-center justify-between text-xs text-slate-500 dark:text-zinc-400 px-0.5">
+            <span className="font-mono">{sorted.length} script{sorted.length !== 1 ? 's' : ''} shown</span>
+          </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
             {sorted.map((script) => {
               const code = script.ltdCode || script.bseCode || ''
@@ -501,9 +710,9 @@ export default function WatchlistPage() {
                 lastSubject: (bseSt.lastDate || '') > (nseSt.lastDate || '') ? bseSt.lastSubject : (nseSt.lastSubject || bseSt.lastSubject),
               }
               return (
-                <ScriptCard 
-                  key={script.id} 
-                  script={script} 
+                <ScriptCard
+                  key={script.id}
+                  script={script}
                   annStats={annStats}
                   onOpenDrawer={setDrawerScript}
                   bulkMode={bulkMode}

@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react'
+import { createPortal } from 'react-dom'
 import { useSearchParams } from 'react-router-dom'
 import { motion, AnimatePresence } from 'framer-motion'
 import { 
@@ -799,43 +800,43 @@ export default function IpoVerificationPage() {
   }, [symbols, symbolSearch])
 
   return (
-    <div className="space-y-8 pb-12">
-      {/* ── HEADER & REGISTRAR HEALTH ──────────────────────────────────────────── */}
-      <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2.5">
-            <div className="w-10 h-10 rounded-2xl bg-primary/10 border border-primary/20 flex items-center justify-center text-primary">
-              <ShieldCheck className="w-5 h-5" />
-            </div>
-            <div>
-              <h1 className="text-2xl font-black text-textPrimary tracking-tight">IPO Allotment Verification</h1>
-              <p className="text-xs text-textMuted mt-0.5">
-                Verify allotment status across BSE, NSE, KFintech, Link Intime & BigShare for 500+ family PANs
-              </p>
-            </div>
+    <div className="space-y-6 pb-12">
+      {/* ── EXECUTIVE HEADER & REGISTRAR HEALTH ────────────────────────────────── */}
+      <div className="bg-white dark:bg-[#121217] border border-slate-200 dark:border-zinc-800 rounded-2xl p-5 sm:p-6 shadow-sm flex flex-col xl:flex-row xl:items-center justify-between gap-4">
+        <div className="flex items-start gap-3">
+          <div className="w-10 h-10 rounded-xl bg-primary/10 border border-primary/25 flex items-center justify-center text-primary shrink-0">
+            <ShieldCheck className="w-5 h-5" />
+          </div>
+          <div>
+            <h1 className="text-xl sm:text-2xl font-display font-bold text-slate-900 dark:text-zinc-100 tracking-tight">
+              IPO Allotment Verification
+            </h1>
+            <p className="text-xs sm:text-sm text-slate-500 dark:text-zinc-400 mt-0.5">
+              Verify allotment status across BSE, NSE, KFintech, Link Intime &amp; BigShare for 500+ family PANs
+            </p>
           </div>
         </div>
 
         {/* Live Registrar Server Health Monitor */}
         <div className="flex items-center gap-2 flex-wrap">
-          <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-surface border border-border/80 shadow-xs text-xs">
-            <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
-            <span className="text-textMuted font-medium">Link Intime:</span>
-            <span className="text-emerald-500 dark:text-emerald-400 font-semibold">
+          <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-50 dark:bg-[#09090B] border border-slate-200 dark:border-zinc-800 text-xs">
+            <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+            <span className="text-slate-500 dark:text-zinc-400 font-medium">Link Intime:</span>
+            <span className="font-mono text-emerald-600 dark:text-emerald-400 font-semibold">
               {registrarHealth?.linkIntime?.latencyMs ? `${registrarHealth.linkIntime.latencyMs}ms` : 'Healthy'}
             </span>
           </div>
-          <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-surface border border-border/80 shadow-xs text-xs">
-            <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
-            <span className="text-textMuted font-medium">KFintech:</span>
-            <span className="text-emerald-500 dark:text-emerald-400 font-semibold">
+          <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-50 dark:bg-[#09090B] border border-slate-200 dark:border-zinc-800 text-xs">
+            <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+            <span className="text-slate-500 dark:text-zinc-400 font-medium">KFintech:</span>
+            <span className="font-mono text-emerald-600 dark:text-emerald-400 font-semibold">
               {registrarHealth?.kfintech?.latencyMs ? `${registrarHealth.kfintech.latencyMs}ms` : 'Healthy'}
             </span>
           </div>
-          <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-surface border border-border/80 shadow-xs text-xs" title="Auto-routing via multi-server round-robin pool">
-            <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse"></span>
-            <span className="text-textMuted font-medium">BigShare:</span>
-            <span className="text-amber-500 dark:text-amber-400 font-semibold">
+          <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-50 dark:bg-[#09090B] border border-slate-200 dark:border-zinc-800 text-xs" title="Auto-routing via multi-server round-robin pool">
+            <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse" />
+            <span className="text-slate-500 dark:text-zinc-400 font-medium">BigShare:</span>
+            <span className="font-mono text-amber-600 dark:text-amber-400 font-semibold">
               Pool Active
             </span>
           </div>
@@ -843,24 +844,26 @@ export default function IpoVerificationPage() {
       </div>
 
       {/* ── TODAY'S PREVIOUS ALLOTMENT CHECKS (ZERO SERVER LOAD) ──────────────── */}
-      <div className="bg-surface rounded-3xl p-6 sm:p-7 border border-border shadow-sm space-y-5">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-border">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-2xl bg-primary/10 border border-primary/20 flex items-center justify-center text-primary shrink-0">
+      <div className="bg-white dark:bg-[#121217] rounded-2xl p-5 sm:p-6 border border-slate-200 dark:border-zinc-800 shadow-sm space-y-5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-100 dark:border-zinc-800/80">
+          <div className="flex items-start gap-3">
+            <div className="w-10 h-10 rounded-xl bg-primary/10 border border-primary/25 flex items-center justify-center text-primary shrink-0">
               <History className="w-5 h-5" />
             </div>
             <div>
               <div className="flex items-center gap-2 flex-wrap">
-                <h2 className="text-base sm:text-lg font-black text-textPrimary tracking-tight">Today's Allotment Checks</h2>
-                <span className="px-2.5 py-0.5 rounded-full bg-primary/10 text-primary border border-primary/20 text-[10px] font-extrabold tracking-wide">
+                <h2 className="text-base sm:text-lg font-display font-bold text-slate-900 dark:text-zinc-100 tracking-tight">
+                  Today&apos;s Allotment Checks
+                </h2>
+                <span className="px-2.5 py-0.5 rounded-full bg-blue-50 dark:bg-blue-500/15 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-500/25 text-[11px] font-mono font-bold">
                   {checkHistory.length} {checkHistory.length === 1 ? 'Check' : 'Checks'}
                 </span>
-                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20 text-[10px] font-bold">
+                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-500/20 text-[11px] font-semibold">
                   <Zap className="w-3 h-3" /> Zero Server Load
                 </span>
               </div>
-              <p className="text-xs text-textMuted mt-0.5">
-                Instant cached records for today's manual and automated allotment runs • Wiped daily at 12:00 AM Midnight IST
+              <p className="text-xs text-slate-500 dark:text-zinc-400 mt-0.5">
+                Instant cached records for today&apos;s manual and automated allotment runs • Wiped daily at 12:00 AM IST
               </p>
             </div>
           </div>
@@ -870,7 +873,7 @@ export default function IpoVerificationPage() {
               type="button"
               onClick={fetchHistory}
               disabled={historyLoading}
-              className="px-3 py-1.5 rounded-xl border border-border text-xs font-semibold text-textMuted hover:text-textPrimary hover:bg-surfaceHover transition-all flex items-center gap-1.5"
+              className="px-3 py-1.5 rounded-xl bg-slate-50 hover:bg-slate-100 dark:bg-[#09090B] dark:hover:bg-zinc-800 border border-slate-200 dark:border-zinc-800 text-xs font-semibold text-slate-700 dark:text-zinc-300 transition flex items-center gap-1.5"
               title="Refresh check history"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${historyLoading ? 'animate-spin' : ''}`} />
@@ -881,7 +884,7 @@ export default function IpoVerificationPage() {
               <button
                 type="button"
                 onClick={handleClearHistory}
-                className="px-3 py-1.5 rounded-xl border border-danger/20 text-xs font-semibold text-danger hover:bg-danger/10 transition-all flex items-center gap-1.5"
+                className="px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 dark:bg-rose-500/10 dark:hover:bg-rose-500/20 border border-rose-200 dark:border-rose-500/25 text-xs font-semibold text-rose-700 dark:text-rose-400 transition flex items-center gap-1.5"
                 title="Clear today's check history"
               >
                 <Trash2 className="w-3.5 h-3.5" />
@@ -894,22 +897,22 @@ export default function IpoVerificationPage() {
         {historyLoading && checkHistory.length === 0 ? (
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
             {[1, 2, 3].map(i => (
-              <div key={i} className="p-5 rounded-2xl bg-background border border-border animate-pulse space-y-3">
-                <div className="h-4 bg-border/40 rounded w-1/3"></div>
-                <div className="h-5 bg-border/60 rounded w-3/4"></div>
-                <div className="h-4 bg-border/30 rounded w-1/2"></div>
+              <div key={i} className="p-5 rounded-2xl bg-slate-50 dark:bg-[#09090B] border border-slate-200 dark:border-zinc-800 animate-pulse space-y-3">
+                <div className="h-4 bg-slate-200 dark:bg-zinc-800 rounded w-1/3" />
+                <div className="h-5 bg-slate-200 dark:bg-zinc-800 rounded w-3/4" />
+                <div className="h-4 bg-slate-200 dark:bg-zinc-800 rounded w-1/2" />
               </div>
             ))}
           </div>
         ) : checkHistory.length === 0 ? (
-          <div className="p-6 rounded-2xl bg-background/60 border border-border/80 flex flex-col sm:flex-row items-center gap-4 text-center sm:text-left">
-            <div className="w-12 h-12 rounded-2xl bg-primary/10 border border-primary/20 flex items-center justify-center text-primary shrink-0">
-              <Sparkles className="w-6 h-6" />
+          <div className="p-5 rounded-2xl bg-slate-50 dark:bg-[#09090B] border border-slate-200 dark:border-zinc-800 flex flex-col sm:flex-row items-center gap-4 text-center sm:text-left">
+            <div className="w-11 h-11 rounded-xl bg-primary/10 border border-primary/25 flex items-center justify-center text-primary shrink-0">
+              <Sparkles className="w-5 h-5" />
             </div>
             <div className="space-y-1">
-              <h3 className="text-sm font-bold text-textPrimary">No Allotment Checks Recorded Yet Today</h3>
-              <p className="text-xs text-textMuted max-w-2xl">
-                Whenever you check family allotment bids or when StockWatch's background engine auto-checks newly released IPO allotments, the complete applicant breakdown will appear here for instant review with zero server query.
+              <h3 className="text-sm font-bold text-slate-900 dark:text-zinc-100">No Allotment Checks Recorded Yet Today</h3>
+              <p className="text-xs text-slate-500 dark:text-zinc-400 max-w-2xl">
+                Whenever you check family allotment bids or when StockWatch&apos;s background engine auto-checks newly released IPO allotments, the complete applicant breakdown appears here for instant review.
               </p>
             </div>
           </div>
@@ -920,49 +923,51 @@ export default function IpoVerificationPage() {
               const isAuto = item.type === 'AUTO'
               const reg = String(item.registrar || 'KFINTECH').toUpperCase()
 
-              const regBadgeColor = 
-                reg.includes('MUFG') || reg.includes('LINK') ? 'bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/20' :
-                reg.includes('BIG') ? 'bg-sky-500/10 text-sky-600 dark:text-sky-400 border-sky-500/20' :
-                'bg-purple-500/10 text-purple-600 dark:text-purple-400 border-purple-500/20'
+              const regBadgeColor =
+                reg.includes('MUFG') || reg.includes('LINK')
+                  ? 'bg-amber-50 dark:bg-amber-500/10 text-amber-700 dark:text-amber-400 border-amber-200 dark:border-amber-500/25'
+                  : reg.includes('BIG')
+                  ? 'bg-sky-50 dark:bg-sky-500/10 text-sky-700 dark:text-sky-400 border-sky-200 dark:border-sky-500/25'
+                  : 'bg-purple-50 dark:bg-purple-500/10 text-purple-700 dark:text-purple-400 border-purple-200 dark:border-purple-500/25'
 
-              const regDisplay = 
+              const regDisplay =
                 reg.includes('MUFG') || reg.includes('LINK') ? 'Link Intime' :
                 reg.includes('BIG') ? 'Bigshare' : 'KFintech'
 
               return (
                 <div
                   key={item.id || item.symbol}
-                  className="group relative p-5 rounded-2xl bg-background hover:bg-surface border border-border hover:border-primary/40 shadow-xs hover:shadow-md transition-all flex flex-col justify-between space-y-4"
+                  className="group relative p-4 sm:p-5 rounded-2xl bg-slate-50 dark:bg-[#09090B] hover:bg-white dark:hover:bg-[#16161D] border border-slate-200 dark:border-zinc-800 hover:border-primary/40 transition-all flex flex-col justify-between space-y-4"
                 >
                   <div className="space-y-2">
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-1.5 flex-wrap">
                         {isAuto ? (
-                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-cyan-500/10 text-cyan-600 dark:text-cyan-400 border border-cyan-500/20 text-[10px] font-extrabold tracking-wide">
+                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-cyan-50 dark:bg-cyan-500/10 text-cyan-700 dark:text-cyan-400 border border-cyan-200 dark:border-cyan-500/25 text-[10px] font-bold">
                             <Zap className="w-3 h-3" /> Auto Drop
                           </span>
                         ) : (
-                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-slate-500/10 text-slate-600 dark:text-slate-300 border border-slate-500/20 text-[10px] font-bold tracking-wide">
+                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-white dark:bg-[#121217] text-slate-600 dark:text-zinc-300 border border-slate-200 dark:border-zinc-800 text-[10px] font-semibold">
                             <UserCheck className="w-3 h-3" /> Manual
                           </span>
                         )}
 
-                        <span className={`px-2.5 py-0.5 rounded-full border text-[10px] font-bold ${regBadgeColor}`}>
+                        <span className={`px-2.5 py-0.5 rounded-full border text-[10px] font-semibold ${regBadgeColor}`}>
                           {regDisplay}
                         </span>
                       </div>
 
-                      <span className="text-[11px] font-medium text-textMuted flex items-center gap-1 shrink-0">
+                      <span className="text-[11px] font-mono text-slate-500 dark:text-zinc-400 flex items-center gap-1 shrink-0">
                         <Clock className="w-3 h-3" />
                         {formatCheckedTime(item.checkedAt)}
                       </span>
                     </div>
 
                     <div className="pt-1">
-                      <h3 className="text-sm font-extrabold text-textPrimary group-hover:text-primary transition-colors truncate" title={item.ipoName || item.symbol}>
+                      <h3 className="text-sm font-bold text-slate-900 dark:text-zinc-100 group-hover:text-primary transition-colors truncate" title={item.ipoName || item.symbol}>
                         {item.ipoName || item.symbol}
                       </h3>
-                      <p className="text-xs font-mono text-textMuted mt-0.5 truncate">
+                      <p className="text-xs font-mono text-slate-500 dark:text-zinc-400 mt-0.5 truncate">
                         {item.symbol}
                       </p>
                     </div>
@@ -971,33 +976,33 @@ export default function IpoVerificationPage() {
                   <div className="space-y-3">
                     <div className="flex items-center gap-1.5 flex-wrap">
                       {summary.allotted > 0 ? (
-                        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30 text-xs font-black">
+                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-500/30 text-xs font-bold">
                           🎉 {summary.allotted} Allotted
                         </span>
                       ) : null}
 
                       {summary.notAllotted > 0 ? (
-                        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-sky-500/10 text-sky-600 dark:text-sky-400 border border-sky-500/20 text-xs font-semibold">
-                          📋 {summary.notAllotted} Not Allotted
+                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg bg-sky-50 dark:bg-sky-500/10 text-sky-700 dark:text-sky-400 border border-sky-200 dark:border-sky-500/20 text-xs font-semibold">
+                          {summary.notAllotted} Not Allotted
                         </span>
                       ) : null}
 
                       {summary.notFound > 0 ? (
-                        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-slate-500/10 text-textMuted border border-border text-xs font-medium">
+                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg bg-white dark:bg-[#121217] text-slate-500 dark:text-zinc-400 border border-slate-200 dark:border-zinc-800 text-xs font-medium">
                           {summary.notFound} Not Applied
                         </span>
                       ) : null}
 
-                      <span className="text-[11px] font-medium text-textMuted ml-auto">
-                        {summary.total} {summary.total === 1 ? 'applicant' : 'applicants'}
+                      <span className="text-[11px] font-mono text-slate-500 dark:text-zinc-400 ml-auto">
+                        {summary.total} {summary.total === 1 ? 'PAN' : 'PANs'}
                       </span>
                     </div>
 
-                    <div className="flex items-center gap-2 pt-2 border-t border-border">
+                    <div className="flex items-center gap-2 pt-2.5 border-t border-slate-200 dark:border-zinc-800">
                       <button
                         type="button"
                         onClick={() => handleOpenHistoryDetail(item)}
-                        className="flex-1 py-2 px-3 rounded-xl bg-primary/10 hover:bg-primary text-primary hover:text-white border border-primary/20 text-xs font-bold transition-all flex items-center justify-center gap-1.5"
+                        className="flex-1 py-2 px-3 rounded-xl bg-primary/10 hover:bg-primary text-primary hover:text-white border border-primary/25 text-xs font-semibold transition flex items-center justify-center gap-1.5"
                       >
                         <Eye className="w-3.5 h-3.5" />
                         View Breakdown
@@ -1006,7 +1011,7 @@ export default function IpoVerificationPage() {
                       <button
                         type="button"
                         onClick={() => handleLoadHistoryIntoWorkspace(item)}
-                        className="p-2 rounded-xl bg-surface hover:bg-surfaceHover text-textMuted hover:text-textPrimary border border-border transition-all"
+                        className="p-2 rounded-xl bg-white dark:bg-[#121217] hover:bg-slate-100 dark:hover:bg-zinc-800 text-slate-600 dark:text-zinc-300 border border-slate-200 dark:border-zinc-800 transition"
                         title="Load into main results table & export"
                       >
                         <ArrowUpRight className="w-3.5 h-3.5" />
@@ -1020,18 +1025,22 @@ export default function IpoVerificationPage() {
         )}
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-        
-        {/* LEFT PANEL: Family PAN Manager (4 Cols) */}
-        <div className="lg:col-span-4 space-y-4">
-          <div className="bg-surface rounded-3xl p-6 border border-border shadow-sm space-y-5">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <Users className="w-4 h-4 text-primary" />
-                <h2 className="text-sm font-extrabold text-textPrimary uppercase tracking-wider">Family Portfolio</h2>
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+
+        {/* LEFT PANEL: Family PAN Manager (4 Cols, sticky on lg+) */}
+        <div className="lg:col-span-4 lg:sticky lg:top-24 space-y-4">
+          <div className="bg-white dark:bg-[#121217] rounded-2xl p-5 sm:p-6 border border-slate-200 dark:border-zinc-800 shadow-sm space-y-5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <Users className="w-4 h-4 text-primary shrink-0" />
+                <h2 className="text-sm font-display font-bold text-slate-900 dark:text-zinc-100 uppercase tracking-wider truncate">
+                  Family Portfolio
+                </h2>
                 <span className={clsx(
-                  "text-[10px] font-bold px-2 py-0.5 rounded-full border",
-                  isPansFull ? "bg-amber-500/15 text-amber-400 border-amber-500/30" : "bg-primary/10 text-primary border-primary/20"
+                  'text-[11px] font-mono font-bold px-2 py-0.5 rounded-full border shrink-0',
+                  isPansFull
+                    ? 'bg-amber-50 dark:bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-500/30'
+                    : 'bg-blue-50 dark:bg-blue-500/15 text-blue-700 dark:text-blue-300 border-blue-200 dark:border-blue-500/25'
                 )}>
                   {applicants.length} / {maxPans === Infinity ? '∞' : maxPans}
                 </span>
@@ -1050,10 +1059,10 @@ export default function IpoVerificationPage() {
                   }
                   setShowAddForm(!showAddForm)
                 }}
-                className="text-xs text-primary hover:text-primaryHover flex items-center gap-1 font-bold transition-all"
+                className="shrink-0 text-xs text-primary hover:underline flex items-center gap-1 font-semibold transition"
               >
                 {showAddForm ? <X className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
-                {showAddForm ? 'Cancel' : 'Add Member'}
+                <span>{showAddForm ? 'Cancel' : 'Add Member'}</span>
               </button>
             </div>
 
@@ -1067,13 +1076,13 @@ export default function IpoVerificationPage() {
                   onSubmit={handleAddApplicant}
                   className="overflow-hidden"
                 >
-                  <div className="p-4 rounded-2xl bg-background border border-border space-y-3">
+                  <div className="p-4 rounded-xl bg-slate-50 dark:bg-[#09090B] border border-slate-200 dark:border-zinc-800 space-y-3">
                     <input
                       type="text"
                       placeholder="Applicant Name (e.g., Jane Doe)"
                       value={newName}
                       onChange={e => setNewName(e.target.value)}
-                      className="w-full px-3 py-2 bg-background border border-border rounded-xl text-xs text-textPrimary placeholder:text-textMuted focus:outline-none focus:border-primary/50"
+                      className="w-full px-3 py-2 bg-white dark:bg-[#121217] border border-slate-200 dark:border-zinc-800 rounded-xl text-xs text-slate-900 dark:text-zinc-100 placeholder:text-slate-400 dark:placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-primary/30"
                     />
 
                     <input
@@ -1081,18 +1090,18 @@ export default function IpoVerificationPage() {
                       placeholder="PAN Number (e.g., ABCDE1234F)"
                       value={newPan}
                       onChange={e => setNewPan(e.target.value.replace(/[^A-Za-z0-9]/g, '').toUpperCase().slice(0, 10))}
-                      className="w-full px-3 py-2 bg-background border border-border rounded-xl text-xs font-mono text-textPrimary placeholder:font-sans placeholder:text-textMuted focus:outline-none focus:border-primary/50 uppercase"
+                      className="w-full px-3 py-2 bg-white dark:bg-[#121217] border border-slate-200 dark:border-zinc-800 rounded-xl text-xs font-mono text-slate-900 dark:text-zinc-100 placeholder:font-sans placeholder:text-slate-400 dark:placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-primary/30 uppercase"
                     />
 
-                    <div className="flex items-center gap-1 text-[11px] text-textMuted">
-                      <ShieldCheck className="w-3.5 h-3.5 text-success shrink-0" />
+                    <div className="flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-zinc-400">
+                      <ShieldCheck className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
                       <span>AES-256 GCM encrypted before storage</span>
                     </div>
 
                     <button
                       type="submit"
                       disabled={addingApplicant || !isNameValid || !isPanValid}
-                      className="w-full py-2.5 rounded-xl text-sm font-semibold bg-primary text-white hover:bg-primaryHover disabled:opacity-30 disabled:cursor-not-allowed transition-all"
+                      className="w-full py-2.5 rounded-xl text-xs sm:text-sm font-semibold bg-primary text-white hover:bg-primary/90 disabled:opacity-35 disabled:cursor-not-allowed transition"
                     >
                       {addingApplicant ? <Spinner size="sm" className="mx-auto" /> : 'Save to Portfolio'}
                     </button>
@@ -1107,34 +1116,35 @@ export default function IpoVerificationPage() {
                 <Spinner size="md" />
               </div>
             ) : applicants.length === 0 ? (
-              <div className="text-center py-8 px-4 border border-dashed border-border rounded-2xl bg-surfaceHover/50">
-                <UserCheck className="w-10 h-10 text-textMuted mx-auto mb-2 opacity-50" />
-                <p className="text-sm font-semibold text-textPrimary">No applicants saved yet</p>
-                <p className="text-xs text-textMuted mt-1 max-w-[220px] mx-auto">
+              <div className="text-center py-8 px-4 border border-dashed border-slate-200 dark:border-zinc-800 rounded-2xl bg-slate-50 dark:bg-[#09090B]">
+                <UserCheck className="w-9 h-9 text-slate-400 dark:text-zinc-500 mx-auto mb-2" />
+                <p className="text-sm font-semibold text-slate-900 dark:text-zinc-100">No applicants saved yet</p>
+                <p className="text-xs text-slate-500 dark:text-zinc-400 mt-1 max-w-[220px] mx-auto">
                   Add your PAN and family members to verify all bids in bulk across active IPOs.
                 </p>
               </div>
             ) : (
-              <div className="space-y-2.5 max-h-[360px] overflow-y-auto pr-1 scrollbar-hide">
+              <div className="space-y-2 max-h-[380px] overflow-y-auto overscroll-contain pr-1">
                 {applicants.map(app => (
                   <div
                     key={app.id}
-                    className="flex items-center justify-between p-3.5 rounded-2xl bg-surfaceHover border border-border group"
+                    className="flex items-center justify-between p-3 rounded-xl bg-slate-50 dark:bg-[#09090B] border border-slate-200 dark:border-zinc-800 group"
                   >
                     <div className="flex items-center gap-3 min-w-0">
-                      <div className="w-10 h-10 rounded-xl bg-primary/10 border border-primary/20 flex items-center justify-center text-primary font-bold text-sm shrink-0">
+                      <div className="w-9 h-9 rounded-xl bg-primary/10 border border-primary/25 flex items-center justify-center text-primary font-bold text-sm shrink-0">
                         {app.name.charAt(0).toUpperCase()}
                       </div>
                       <div className="min-w-0">
-                        <p className="text-sm font-bold text-textPrimary truncate">{app.name}</p>
-                        <p className="text-xs text-textMuted font-mono tracking-wide">{app.maskedPan}</p>
+                        <p className="text-sm font-semibold text-slate-900 dark:text-zinc-100 truncate">{app.name}</p>
+                        <p className="text-xs text-slate-500 dark:text-zinc-400 font-mono tracking-wide">{app.maskedPan}</p>
                       </div>
                     </div>
 
                     <button
+                      type="button"
                       onClick={() => setDeleteConfirm(app)}
-                      className="w-8 h-8 rounded-xl text-textMuted hover:text-danger hover:bg-danger/10 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-all"
-                      title="Remove"
+                      className="w-8 h-8 rounded-xl text-slate-400 dark:text-zinc-500 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-500/10 flex items-center justify-center sm:opacity-0 sm:group-hover:opacity-100 transition-all shrink-0"
+                      title="Remove applicant"
                     >
                       <Trash2 className="w-4 h-4" />
                     </button>
@@ -1145,11 +1155,11 @@ export default function IpoVerificationPage() {
 
             {/* Bulk Verification Trigger */}
             {applicants.length > 0 && selectedSymbol && (
-              <div className="mt-6 pt-4 border-t border-border space-y-2">
+              <div className="pt-4 border-t border-slate-200 dark:border-zinc-800 space-y-2">
                 <button
                   onClick={handleBulkVerify}
                   disabled={bulkVerifying}
-                  className="w-full py-3.5 px-4 rounded-2xl font-bold text-sm bg-primary text-white hover:bg-primaryHover disabled:opacity-50 disabled:cursor-not-allowed transition-all flex items-center justify-center gap-2 shadow-sm"
+                  className="w-full py-3 px-4 rounded-xl font-semibold text-sm bg-primary text-white hover:bg-primary/90 disabled:opacity-50 disabled:cursor-not-allowed transition flex items-center justify-center gap-2 shadow-sm"
                 >
                   {bulkVerifying ? (
                     <>
@@ -1168,7 +1178,7 @@ export default function IpoVerificationPage() {
                   <button
                     type="button"
                     onClick={handleStopVerification}
-                    className="w-full py-2.5 px-3 rounded-xl text-xs font-bold text-danger border border-danger/20 hover:bg-danger/10 transition-all flex items-center justify-center gap-1.5"
+                    className="w-full py-2.5 px-3 rounded-xl text-xs font-semibold text-rose-700 dark:text-rose-400 bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/25 hover:bg-rose-100 dark:hover:bg-rose-500/20 transition flex items-center justify-center gap-1.5"
                   >
                     <StopCircle className="w-3.5 h-3.5" />
                     Stop / Cancel Stream
@@ -1180,15 +1190,15 @@ export default function IpoVerificationPage() {
         </div>
 
         {/* RIGHT PANEL: Search & Verification Output (8 Cols) */}
-        <div className="lg:col-span-8 space-y-6">
-          
+        <div className="lg:col-span-8 space-y-5">
+
           {/* IPO Query Form */}
-          <form onSubmit={handleVerify} className="bg-surface rounded-3xl p-6 sm:p-7 border border-border shadow-sm space-y-6">
-            
+          <form onSubmit={handleVerify} className="bg-white dark:bg-[#121217] rounded-2xl p-5 sm:p-6 border border-slate-200 dark:border-zinc-800 shadow-sm space-y-5">
+
             {/* IPO Dropdown Selector */}
             <div className="space-y-2">
               <div className="flex items-center justify-between">
-                <label className="text-xs font-extrabold text-textMuted uppercase tracking-wider flex items-center gap-1.5">
+                <label className="text-[11px] font-semibold text-slate-500 dark:text-zinc-400 uppercase tracking-wider flex items-center gap-1.5">
                   <Building2 className="w-3.5 h-3.5 text-primary" />
                   Select IPO Offer
                 </label>
@@ -1196,7 +1206,7 @@ export default function IpoVerificationPage() {
                   type="button"
                   onClick={fetchSymbols}
                   disabled={symbolsLoading}
-                  className="text-xs text-primary hover:text-primaryHover flex items-center gap-1 font-semibold transition-all"
+                  className="text-xs text-primary hover:underline flex items-center gap-1 font-semibold transition"
                 >
                   <RefreshCw className={`w-3 h-3 ${symbolsLoading ? 'animate-spin' : ''}`} />
                   Refresh List
@@ -1207,16 +1217,18 @@ export default function IpoVerificationPage() {
                 <button
                   type="button"
                   onClick={() => setSymbolDropdownOpen(!symbolDropdownOpen)}
-                  className={`w-full flex items-center justify-between px-4 py-3.5 rounded-2xl border text-sm font-semibold transition-all ${
+                  className={clsx(
+                    'w-full flex items-center justify-between px-4 py-3 rounded-xl border text-sm font-semibold transition',
                     selectedSymbol
-                      ? 'border-primary/40 bg-primary/5 text-textPrimary'
-                      : 'border-border bg-background text-textMuted'
-                  } hover:border-primary/50`}
+                      ? 'border-primary/40 bg-blue-50/50 dark:bg-blue-500/10 text-slate-900 dark:text-zinc-100'
+                      : 'border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-[#09090B] text-slate-500 dark:text-zinc-400',
+                    'hover:border-primary/50'
+                  )}
                 >
                   <div className="flex items-center gap-2 truncate">
                     <span className="truncate">{selectedSymbol ? selectedSymbol.symbol : 'Select an active IPO offer...'}</span>
                     {selectedSymbol?.isLatest && (
-                      <span className="px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-500 border border-emerald-500/20 text-[10px] font-extrabold uppercase tracking-wide shrink-0">
+                      <span className="px-2 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-500/25 text-[10px] font-bold uppercase tracking-wide shrink-0">
                         Latest
                       </span>
                     )}
@@ -1227,33 +1239,33 @@ export default function IpoVerificationPage() {
                 <AnimatePresence>
                   {symbolDropdownOpen && (
                     <motion.div
-                      initial={{ opacity: 0, y: -8 }}
+                      initial={{ opacity: 0, y: -6 }}
                       animate={{ opacity: 1, y: 0 }}
-                      exit={{ opacity: 0, y: -8 }}
-                      className="absolute z-30 top-full left-0 right-0 mt-2 bg-surface border border-border rounded-2xl shadow-xl overflow-hidden"
+                      exit={{ opacity: 0, y: -6 }}
+                      className="absolute z-30 top-full left-0 right-0 mt-2 bg-white dark:bg-[#121217] border border-slate-200 dark:border-zinc-800 rounded-2xl shadow-2xl overflow-hidden"
                     >
-                      <div className="p-3 border-b border-border">
+                      <div className="p-3 border-b border-slate-200 dark:border-zinc-800">
                         <div className="relative">
-                          <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-textMuted" />
+                          <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 dark:text-zinc-500" />
                           <input
                             type="text"
                             value={symbolSearch}
                             onChange={e => setSymbolSearch(e.target.value)}
                             placeholder="Search active IPO name..."
-                            className="w-full pl-10 pr-4 py-2.5 bg-background border border-border rounded-xl text-sm text-textPrimary placeholder:text-textMuted focus:outline-none focus:border-primary/50"
+                            className="w-full pl-10 pr-4 py-2 bg-slate-50 dark:bg-[#09090B] border border-slate-200 dark:border-zinc-800 rounded-xl text-sm text-slate-900 dark:text-zinc-100 placeholder:text-slate-400 dark:placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-primary/30"
                             autoFocus
                           />
                         </div>
                       </div>
 
-                      <div className="max-h-64 overflow-y-auto scrollbar-hide divide-y divide-border">
+                      <div className="max-h-64 overflow-y-auto overscroll-contain divide-y divide-slate-100 dark:divide-zinc-800">
                         {symbolsLoading ? (
-                          <div className="flex items-center justify-center py-8 text-textMuted gap-2">
+                          <div className="flex items-center justify-center py-8 text-slate-500 dark:text-zinc-400 gap-2 text-sm">
                             <Spinner size="sm" />
                             Loading active offerings...
                           </div>
                         ) : filteredSymbols.length === 0 ? (
-                          <div className="text-center py-6 text-sm text-textMuted">No matching active offers found</div>
+                          <div className="text-center py-6 text-sm text-slate-500 dark:text-zinc-400">No matching active offers found</div>
                         ) : (
                           filteredSymbols.map((s, idx) => (
                             <button
@@ -1266,16 +1278,17 @@ export default function IpoVerificationPage() {
                                 setVerifyResult(null)
                                 setBulkResult(null)
                               }}
-                              className={`w-full text-left px-4 py-3 text-sm transition-all flex items-center justify-between gap-2 ${
+                              className={clsx(
+                                'w-full text-left px-4 py-3 text-sm transition flex items-center justify-between gap-2',
                                 selectedSymbol?.clientId === s.clientId && selectedSymbol?.registrar === s.registrar
-                                  ? 'bg-primary/10 text-primary font-bold'
-                                  : 'text-textPrimary hover:bg-surfaceHover'
-                              }`}
+                                  ? 'bg-primary/10 text-primary font-semibold'
+                                  : 'text-slate-800 dark:text-zinc-200 hover:bg-slate-50 dark:hover:bg-zinc-800/60'
+                              )}
                             >
                               <div className="flex items-center gap-2 truncate">
                                 <span className="truncate">{s.symbol}</span>
                                 {s.isLatest && (
-                                  <span className="px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-500 border border-emerald-500/20 text-[10px] font-extrabold uppercase tracking-wide shrink-0">
+                                  <span className="px-2 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-500/25 text-[10px] font-bold uppercase tracking-wide shrink-0">
                                     Latest Allotment
                                   </span>
                                 )}
@@ -1294,29 +1307,27 @@ export default function IpoVerificationPage() {
             </div>
 
             {/* Input Method & PAN Field */}
-            <div className="grid grid-cols-1 sm:grid-cols-12 gap-4 items-end">
-              <div className="sm:col-span-12 space-y-2">
-                <label className="text-xs font-extrabold text-textMuted uppercase tracking-wider flex items-center gap-1.5">
-                  <CreditCard className="w-3.5 h-3.5 text-primary" />
-                  PAN Number (Single Check) *
-                </label>
-                <div className="relative">
-                  <input
-                    type="text"
-                    value={identifier}
-                    onChange={e => {
-                      const val = e.target.value.replace(/[^A-Za-z0-9]/g, '').toUpperCase().slice(0, 10)
-                      setIdentifier(val)
-                    }}
-                    placeholder="Enter 10-digit PAN (e.g., ABCDE1234F)"
-                    className="w-full pl-4 pr-10 py-3.5 bg-background border border-border rounded-2xl text-sm font-mono text-textPrimary tracking-widest placeholder:tracking-normal placeholder:font-sans placeholder:text-textMuted focus:outline-none focus:border-primary/50 focus:ring-2 focus:ring-primary/10 transition-all"
-                  />
-                  {PAN_REGEX.test(identifier.trim().toUpperCase()) && (
-                    <div className="absolute right-3.5 top-1/2 -translate-y-1/2 w-5 h-5 rounded-full bg-success/20 flex items-center justify-center">
-                      <Check className="w-3.5 h-3.5 text-success" />
-                    </div>
-                  )}
-                </div>
+            <div className="space-y-2">
+              <label className="text-[11px] font-semibold text-slate-500 dark:text-zinc-400 uppercase tracking-wider flex items-center gap-1.5">
+                <CreditCard className="w-3.5 h-3.5 text-primary" />
+                PAN Number (Single Check) *
+              </label>
+              <div className="relative">
+                <input
+                  type="text"
+                  value={identifier}
+                  onChange={e => {
+                    const val = e.target.value.replace(/[^A-Za-z0-9]/g, '').toUpperCase().slice(0, 10)
+                    setIdentifier(val)
+                  }}
+                  placeholder="Enter 10-digit PAN (e.g., ABCDE1234F)"
+                  className="w-full pl-4 pr-10 py-3 bg-slate-50 dark:bg-[#09090B] border border-slate-200 dark:border-zinc-800 rounded-xl text-sm font-mono text-slate-900 dark:text-zinc-100 tracking-widest placeholder:tracking-normal placeholder:font-sans placeholder:text-slate-400 dark:placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-primary/30 transition"
+                />
+                {PAN_REGEX.test(identifier.trim().toUpperCase()) && (
+                  <div className="absolute right-3.5 top-1/2 -translate-y-1/2 w-5 h-5 rounded-full bg-emerald-500/15 flex items-center justify-center">
+                    <Check className="w-3.5 h-3.5 text-emerald-500" />
+                  </div>
+                )}
               </div>
             </div>
 
@@ -1324,7 +1335,7 @@ export default function IpoVerificationPage() {
             <button
               type="submit"
               disabled={verifying || !selectedSymbol || !PAN_REGEX.test(identifier.trim().toUpperCase())}
-              className="w-full py-4 rounded-2xl font-bold text-sm bg-primary text-white hover:bg-primaryHover disabled:opacity-40 disabled:cursor-not-allowed transition-all flex items-center justify-center gap-2"
+              className="w-full py-3.5 rounded-xl font-semibold text-sm bg-primary text-white hover:bg-primary/90 disabled:opacity-40 disabled:cursor-not-allowed transition flex items-center justify-center gap-2 shadow-sm"
             >
               {verifying ? (
                 <>
@@ -1345,10 +1356,10 @@ export default function IpoVerificationPage() {
             {verifying && (
               <motion.div
                 key="loading"
-                initial={{ opacity: 0, y: 15 }}
+                initial={{ opacity: 0, y: 12 }}
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -10 }}
-                className="bg-surface rounded-3xl border border-border shadow-sm min-h-[300px] flex items-center justify-center"
+                className="bg-white dark:bg-[#121217] rounded-2xl border border-slate-200 dark:border-zinc-800 shadow-sm min-h-[260px] flex items-center justify-center"
               >
                 <Loader />
               </motion.div>
@@ -1362,32 +1373,32 @@ export default function IpoVerificationPage() {
                 initial={{ opacity: 0, y: -10 }}
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -10 }}
-                className="bg-surface rounded-3xl p-6 border border-primary/30 shadow-lg space-y-4 relative overflow-hidden"
+                className="bg-white dark:bg-[#121217] rounded-2xl p-5 sm:p-6 border border-primary/35 shadow-sm space-y-4 relative overflow-hidden"
               >
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div>
-                    <h3 className="text-base font-black text-textPrimary flex items-center gap-2">
+                    <h3 className="text-base font-display font-bold text-slate-900 dark:text-zinc-100 flex items-center gap-2">
                       <span className="relative flex h-3 w-3">
-                        <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-primary opacity-75"></span>
-                        <span className="relative inline-flex rounded-full h-3 w-3 bg-primary"></span>
+                        <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-primary opacity-75" />
+                        <span className="relative inline-flex rounded-full h-3 w-3 bg-primary" />
                       </span>
                       Streaming Bulk Allotment Check
                     </h3>
-                    <p className="text-xs text-textMuted mt-0.5">
-                      {streamProgress.current} of {streamProgress.total} applicants verified ({streamProgress.percentage}%) • {selectedSymbol?.symbol}
+                    <p className="text-xs font-mono text-slate-500 dark:text-zinc-400 mt-0.5">
+                      {streamProgress.current} / {streamProgress.total} applicants verified ({streamProgress.percentage}%) • {selectedSymbol?.symbol}
                     </p>
                   </div>
 
                   <div className="flex items-center gap-2">
                     {streamProgress.etaSeconds != null && (
-                      <span className="px-3 py-1.5 rounded-xl bg-background border border-border text-xs font-mono font-bold text-textPrimary">
+                      <span className="px-3 py-1.5 rounded-xl bg-slate-50 dark:bg-[#09090B] border border-slate-200 dark:border-zinc-800 text-xs font-mono font-bold text-slate-900 dark:text-zinc-100">
                         ETA: ~{streamProgress.etaSeconds}s
                       </span>
                     )}
                     <button
                       type="button"
                       onClick={handleStopVerification}
-                      className="px-3 py-1.5 rounded-xl bg-danger/10 text-danger border border-danger/20 text-xs font-bold hover:bg-danger/20 transition-all flex items-center gap-1"
+                      className="px-3 py-1.5 rounded-xl bg-rose-50 dark:bg-rose-500/10 text-rose-700 dark:text-rose-400 border border-rose-200 dark:border-rose-500/25 text-xs font-semibold hover:bg-rose-100 dark:hover:bg-rose-500/20 transition flex items-center gap-1"
                     >
                       <StopCircle className="w-3.5 h-3.5" />
                       Stop Stream
@@ -1395,8 +1406,8 @@ export default function IpoVerificationPage() {
                   </div>
                 </div>
 
-                {/* Animated Glowing Progress Bar */}
-                <div className="w-full bg-background rounded-full h-3.5 overflow-hidden border border-border p-0.5">
+                {/* Animated Progress Bar */}
+                <div className="w-full bg-slate-100 dark:bg-[#09090B] rounded-full h-3 overflow-hidden border border-slate-200 dark:border-zinc-800 p-0.5">
                   <motion.div
                     className="h-full rounded-full bg-gradient-to-r from-primary via-emerald-400 to-teal-300"
                     initial={{ width: 0 }}
@@ -1413,54 +1424,55 @@ export default function IpoVerificationPage() {
             {verifyResult && !verifying && !bulkVerifying && (
               <motion.div
                 key="single-result"
-                initial={{ opacity: 0, y: 15 }}
+                initial={{ opacity: 0, y: 12 }}
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -10 }}
-                className="space-y-6"
+                className="space-y-5"
               >
                 {/* Result Status Header */}
-                <div className={`bg-surface rounded-3xl p-6 border shadow-sm ${
+                <div className={clsx(
+                  'bg-white dark:bg-[#121217] rounded-2xl p-5 sm:p-6 border shadow-sm',
                   verifyResult.records?.length > 0
                     ? verifyResult.records.some(r => r.allottedShares > 0)
-                      ? 'border-success/40'
-                      : 'border-primary/30'
-                    : 'border-danger/30'
-                }`}>
+                      ? 'border-emerald-300 dark:border-emerald-500/40'
+                      : 'border-blue-300 dark:border-blue-500/35'
+                    : 'border-rose-300 dark:border-rose-500/35'
+                )}>
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                     <div className="flex items-center gap-4">
                       {verifyResult.records?.length > 0 ? (
                         verifyResult.records.some(r => r.allottedShares > 0) ? (
-                          <div className="w-12 h-12 rounded-2xl bg-success/10 border border-success/30 flex items-center justify-center text-success shrink-0">
+                          <div className="w-12 h-12 rounded-xl bg-emerald-50 dark:bg-emerald-500/15 border border-emerald-200 dark:border-emerald-500/30 flex items-center justify-center text-emerald-600 dark:text-emerald-400 shrink-0">
                             <CheckCircle2 className="w-6 h-6" />
                           </div>
                         ) : (
-                          <div className="w-12 h-12 rounded-2xl bg-primary/10 border border-primary/30 flex items-center justify-center text-primary shrink-0">
+                          <div className="w-12 h-12 rounded-xl bg-blue-50 dark:bg-blue-500/15 border border-blue-200 dark:border-blue-500/30 flex items-center justify-center text-primary shrink-0">
                             <Clock className="w-6 h-6" />
                           </div>
                         )
                       ) : (
-                        <div className="w-12 h-12 rounded-2xl bg-danger/10 border border-danger/30 flex items-center justify-center text-danger shrink-0">
+                        <div className="w-12 h-12 rounded-xl bg-rose-50 dark:bg-rose-500/15 border border-rose-200 dark:border-rose-500/30 flex items-center justify-center text-rose-600 dark:text-rose-400 shrink-0">
                           <XCircle className="w-6 h-6" />
                         </div>
                       )}
-                      
+
                       <div>
-                        <h3 className="text-xl font-extrabold text-textPrimary">
-                          {verifyResult.records?.length > 0 
+                        <h3 className="text-lg sm:text-xl font-display font-bold text-slate-900 dark:text-zinc-100">
+                          {verifyResult.records?.length > 0
                             ? verifyResult.records.some(r => r.allottedShares > 0)
                               ? 'Congratulations! Shares Allotted'
                               : 'Application Found (Not Allotted)'
                             : 'IPO NOT APPLIED'}
                         </h3>
-                        <p className="text-xs text-textMuted font-medium">
-                          {selectedSymbol?.symbol} • PAN: <span className="font-mono text-textPrimary">{verifyResult.verification?.maskedIdentifier}</span>
+                        <p className="text-xs text-slate-500 dark:text-zinc-400 font-medium mt-0.5">
+                          {selectedSymbol?.symbol} • PAN: <span className="font-mono text-slate-900 dark:text-zinc-100">{verifyResult.verification?.maskedIdentifier}</span>
                         </p>
                       </div>
                     </div>
                   </div>
 
                   {verifyResult.records?.length === 0 && (
-                    <div className="mt-4 p-4 rounded-2xl bg-danger/5 border border-danger/20 text-xs text-danger space-y-1">
+                    <div className="mt-4 p-4 rounded-xl bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/25 text-xs text-rose-700 dark:text-rose-400 space-y-1">
                       <p className="font-bold">No active allotment bid record exists for this PAN.</p>
                       <p className="opacity-90">
                         This indicates that the applicant did not submit an application for this IPO offer under {selectedSymbol?.symbol}, or the bid was not submitted through an eligible intermediary.
@@ -1473,20 +1485,20 @@ export default function IpoVerificationPage() {
                 {verifyResult.records?.map((record, index) => (
                   <div
                     key={index}
-                    className="bg-surface rounded-3xl p-6 border border-border shadow-sm space-y-6"
+                    className="bg-white dark:bg-[#121217] rounded-2xl p-5 sm:p-6 border border-slate-200 dark:border-zinc-800 shadow-sm space-y-5"
                   >
-                    <div className="flex items-center justify-between pb-4 border-b border-border">
+                    <div className="flex items-center justify-between gap-3 pb-4 border-b border-slate-100 dark:border-zinc-800/80">
                       <div>
-                        <p className="text-xs font-extrabold text-textMuted uppercase tracking-wider">Applicant Name</p>
-                        <p className="text-lg font-bold text-textPrimary">{record.applicantName || '—'}</p>
+                        <p className="text-[11px] font-semibold text-slate-500 dark:text-zinc-400 uppercase tracking-wider">Applicant Name</p>
+                        <p className="text-base sm:text-lg font-bold text-slate-900 dark:text-zinc-100">{record.applicantName || '—'}</p>
                       </div>
                       <div className="flex items-center gap-2">
                         {record.allottedShares > 0 ? (
-                          <div className="px-3 py-1.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 dark:bg-success/10 dark:text-success dark:border-success/20 text-xs font-black tracking-wide">
+                          <div className="px-3 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-400 dark:border-emerald-500/25 text-xs font-bold tracking-wide">
                             ALLOTTED
                           </div>
                         ) : (
-                          <div className="px-3 py-1.5 rounded-full bg-sky-50 text-sky-800 border border-sky-200 dark:bg-primary/10 dark:text-primary dark:border-primary/20 text-xs font-bold tracking-wide">
+                          <div className="px-3 py-1 rounded-full bg-sky-50 text-sky-700 border border-sky-200 dark:bg-sky-500/15 dark:text-sky-400 dark:border-sky-500/25 text-xs font-bold tracking-wide">
                             NOT ALLOTTED
                           </div>
                         )}
@@ -1495,51 +1507,54 @@ export default function IpoVerificationPage() {
 
                     {/* Stats Grid */}
                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                      <div className="p-4 rounded-2xl bg-background border border-border">
-                        <p className="text-[10px] font-extrabold text-textMuted uppercase tracking-wider">Applied Quantity</p>
-                        <p className="text-lg font-black text-textPrimary mt-1">
+                      <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-[#09090B] border border-slate-200 dark:border-zinc-800">
+                        <p className="text-[10px] font-semibold text-slate-500 dark:text-zinc-400 uppercase tracking-wider">Applied Qty</p>
+                        <p className="text-base sm:text-lg font-mono font-bold text-slate-900 dark:text-zinc-100 mt-1">
                           {record.appliedShares != null ? `${record.appliedShares.toLocaleString()} Shs` : '—'}
                         </p>
                       </div>
 
-                      <div className={`p-4 rounded-2xl border ${
-                        record.allottedShares > 0 ? 'bg-success/5 border-success/20' : 'bg-background border-border'
-                      }`}>
-                        <p className="text-[10px] font-extrabold text-textMuted uppercase tracking-wider">Allotted Quantity</p>
-                        <p className={`text-lg font-black mt-1 ${record.allottedShares > 0 ? 'text-success' : 'text-textPrimary'}`}>
+                      <div className={clsx(
+                        'p-3.5 rounded-xl border',
+                        record.allottedShares > 0
+                          ? 'bg-emerald-50 dark:bg-emerald-500/10 border-emerald-200 dark:border-emerald-500/25'
+                          : 'bg-slate-50 dark:bg-[#09090B] border-slate-200 dark:border-zinc-800'
+                      )}>
+                        <p className="text-[10px] font-semibold text-slate-500 dark:text-zinc-400 uppercase tracking-wider">Allotted Qty</p>
+                        <p className={clsx('text-base sm:text-lg font-mono font-bold mt-1', record.allottedShares > 0 ? 'text-emerald-700 dark:text-emerald-400' : 'text-slate-900 dark:text-zinc-100')}>
                           {record.allottedShares != null ? `${record.allottedShares.toLocaleString()} Shs` : '—'}
                         </p>
                       </div>
 
-                      <div className="p-4 rounded-2xl bg-background border border-border">
-                        <p className="text-[10px] font-extrabold text-textMuted uppercase tracking-wider">Application No</p>
+                      <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-[#09090B] border border-slate-200 dark:border-zinc-800">
+                        <p className="text-[10px] font-semibold text-slate-500 dark:text-zinc-400 uppercase tracking-wider">Application No</p>
                         <div className="flex items-center justify-between mt-1">
-                          <p className="text-sm font-bold font-mono text-textPrimary truncate">{record.applicationNumber || '—'}</p>
+                          <p className="text-xs sm:text-sm font-bold font-mono text-slate-900 dark:text-zinc-100 truncate">{record.applicationNumber || '—'}</p>
                           {record.applicationNumber && (
                             <button
                               type="button"
                               onClick={() => copyToClipboard(record.applicationNumber, 'Application No')}
-                              className="text-textMuted hover:text-primary transition-all ml-1 shrink-0"
+                              className="text-slate-400 hover:text-primary transition ml-1 shrink-0"
                             >
-                              {copiedField === 'Application No' ? <Check className="w-3.5 h-3.5 text-success" /> : <Copy className="w-3.5 h-3.5" />}
+                              {copiedField === 'Application No' ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
                             </button>
                           )}
                         </div>
                       </div>
 
-                      <div className="p-4 rounded-2xl bg-background border border-border">
-                        <p className="text-[10px] font-extrabold text-textMuted uppercase tracking-wider">Demat Client ID</p>
+                      <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-[#09090B] border border-slate-200 dark:border-zinc-800">
+                        <p className="text-[10px] font-semibold text-slate-500 dark:text-zinc-400 uppercase tracking-wider">Demat Client ID</p>
                         <div className="flex items-center justify-between mt-1">
-                          <p className="text-sm font-bold font-mono text-textPrimary truncate">
+                          <p className="text-xs sm:text-sm font-bold font-mono text-slate-900 dark:text-zinc-100 truncate">
                             {record.dpClientId ? (record.dpClientId.length > 4 ? `************${record.dpClientId.slice(-4)}` : record.dpClientId) : '—'}
                           </p>
                           {record.dpClientId && (
                             <button
                               type="button"
                               onClick={() => copyToClipboard(record.dpClientId, 'Demat Client ID')}
-                              className="text-textMuted hover:text-primary transition-all ml-1 shrink-0"
+                              className="text-slate-400 hover:text-primary transition ml-1 shrink-0"
                             >
-                              {copiedField === 'Demat Client ID' ? <Check className="w-3.5 h-3.5 text-success" /> : <Copy className="w-3.5 h-3.5" />}
+                              {copiedField === 'Demat Client ID' ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
                             </button>
                           )}
                         </div>
@@ -1556,17 +1571,19 @@ export default function IpoVerificationPage() {
             {bulkResult && rawResults.length > 0 && !verifying && (
               <motion.div
                 key="bulk-result"
-                initial={{ opacity: 0, y: 15 }}
+                initial={{ opacity: 0, y: 12 }}
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -10 }}
-                className="space-y-6"
+                className="space-y-5"
               >
                 {/* Summary Header Card */}
-                <div className="bg-surface rounded-3xl p-6 sm:p-7 border border-border shadow-sm space-y-5">
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div className="bg-white dark:bg-[#121217] rounded-2xl p-5 sm:p-6 border border-slate-200 dark:border-zinc-800 shadow-sm space-y-5">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <div>
-                      <h3 className="text-lg font-bold text-textPrimary">{selectedSymbol?.symbol} — Family Allotment Summary</h3>
-                      <p className="text-xs text-textMuted">
+                      <h3 className="text-base sm:text-lg font-display font-bold text-slate-900 dark:text-zinc-100">
+                        {selectedSymbol?.symbol} — Family Allotment Summary
+                      </h3>
+                      <p className="text-xs font-mono text-slate-500 dark:text-zinc-400 mt-0.5">
                         {totalChecked} applicant bids verified across portfolio
                       </p>
                     </div>
@@ -1577,9 +1594,9 @@ export default function IpoVerificationPage() {
                           type="button"
                           onClick={handleRetryFailedApplicants}
                           disabled={bulkVerifying}
-                          className="px-4 py-2.5 rounded-2xl bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 dark:bg-amber-500/10 dark:text-amber-400 dark:border-amber-500/20 dark:hover:bg-amber-500/20 disabled:opacity-50 text-xs font-bold transition-all flex items-center gap-2 shrink-0"
+                          className="px-3.5 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 dark:bg-amber-500/10 dark:text-amber-400 dark:border-amber-500/25 dark:hover:bg-amber-500/20 disabled:opacity-50 text-xs font-bold transition flex items-center gap-1.5 shrink-0"
                         >
-                          <RefreshCw className={`w-4 h-4 ${bulkVerifying ? 'animate-spin' : ''}`} />
+                          <RefreshCw className={`w-3.5 h-3.5 ${bulkVerifying ? 'animate-spin' : ''}`} />
                           Retry Failed ({errorCount})
                         </button>
                       )}
@@ -1587,57 +1604,58 @@ export default function IpoVerificationPage() {
                       <button
                         type="button"
                         onClick={handleExportExcel}
-                        className="px-4 py-2.5 rounded-2xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 dark:bg-emerald-500/10 dark:text-emerald-400 dark:border-emerald-500/20 dark:hover:bg-emerald-500/20 text-xs font-bold transition-all flex items-center gap-2 shrink-0"
+                        className="px-3.5 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 dark:bg-emerald-500/10 dark:text-emerald-400 dark:border-emerald-500/25 dark:hover:bg-emerald-500/20 text-xs font-bold transition flex items-center gap-1.5 shrink-0"
                       >
-                        <FileSpreadsheet className="w-4 h-4" />
-                        Export Excel Report (.xlsx)
+                        <FileSpreadsheet className="w-3.5 h-3.5" />
+                        Export Excel (.xlsx)
                       </button>
                     </div>
                   </div>
 
                   {/* Metric Cards */}
                   <div className={`grid grid-cols-2 ${errorCount > 0 ? 'sm:grid-cols-5' : 'sm:grid-cols-4'} gap-3`}>
-                    <div className="p-4 rounded-2xl bg-background border border-border text-center">
-                      <p className="text-2xl font-black text-textPrimary">{totalChecked}</p>
-                      <p className="text-[10px] font-extrabold text-textMuted uppercase tracking-wider mt-1">Total Checked</p>
+                    <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-[#09090B] border border-slate-200 dark:border-zinc-800 text-center">
+                      <p className="text-xl sm:text-2xl font-mono font-bold text-slate-900 dark:text-zinc-100 tabular-nums">{totalChecked}</p>
+                      <p className="text-[10px] font-semibold text-slate-500 dark:text-zinc-400 uppercase tracking-wider mt-1">Total Checked</p>
                     </div>
 
-                    <div className="p-4 rounded-2xl bg-emerald-50/80 border border-emerald-200/80 dark:bg-success/5 dark:border-success/15 text-center">
-                      <p className="text-2xl font-black text-emerald-700 dark:text-success">{allottedCount}</p>
-                      <p className="text-[10px] font-extrabold text-emerald-800 dark:text-success uppercase tracking-wider mt-1">Allotted 🎉</p>
+                    <div className="p-3.5 rounded-xl bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/25 text-center">
+                      <p className="text-xl sm:text-2xl font-mono font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">{allottedCount}</p>
+                      <p className="text-[10px] font-semibold text-emerald-800 dark:text-emerald-400 uppercase tracking-wider mt-1">Allotted 🎉</p>
                     </div>
 
-                    <div className="p-4 rounded-2xl bg-sky-50/80 border border-sky-200/80 dark:bg-primary/5 dark:border-primary/10 text-center">
-                      <p className="text-2xl font-black text-sky-700 dark:text-primary">{appliedNotAllottedCount}</p>
-                      <p className="text-[10px] font-extrabold text-sky-800 dark:text-primary uppercase tracking-wider mt-1">Not Allotted</p>
+                    <div className="p-3.5 rounded-xl bg-sky-50 dark:bg-sky-500/10 border border-sky-200 dark:border-sky-500/25 text-center">
+                      <p className="text-xl sm:text-2xl font-mono font-bold text-sky-700 dark:text-sky-400 tabular-nums">{appliedNotAllottedCount}</p>
+                      <p className="text-[10px] font-semibold text-sky-800 dark:text-sky-400 uppercase tracking-wider mt-1">Not Allotted</p>
                     </div>
 
-                    <div className="p-4 rounded-2xl bg-rose-50/80 border border-rose-200/80 dark:bg-danger/5 dark:border-danger/10 text-center">
-                      <p className="text-2xl font-black text-rose-700 dark:text-danger">{didNotApplyCount}</p>
-                      <p className="text-[10px] font-extrabold text-rose-800 dark:text-danger uppercase tracking-wider mt-1">Did Not Apply</p>
+                    <div className="p-3.5 rounded-xl bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/25 text-center">
+                      <p className="text-xl sm:text-2xl font-mono font-bold text-rose-700 dark:text-rose-400 tabular-nums">{didNotApplyCount}</p>
+                      <p className="text-[10px] font-semibold text-rose-800 dark:text-rose-400 uppercase tracking-wider mt-1">Did Not Apply</p>
                     </div>
 
                     {errorCount > 0 && (
-                      <div className="p-4 rounded-2xl bg-amber-50/80 border border-amber-200/80 dark:bg-amber-500/5 dark:border-amber-500/10 text-center col-span-2 sm:col-span-1">
-                        <p className="text-2xl font-black text-amber-700 dark:text-amber-500">{errorCount}</p>
-                        <p className="text-[10px] font-extrabold text-amber-800 dark:text-amber-500 uppercase tracking-wider mt-1">Retry Needed</p>
+                      <div className="p-3.5 rounded-xl bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/25 text-center col-span-2 sm:col-span-1">
+                        <p className="text-xl sm:text-2xl font-mono font-bold text-amber-700 dark:text-amber-400 tabular-nums">{errorCount}</p>
+                        <p className="text-[10px] font-semibold text-amber-800 dark:text-amber-400 uppercase tracking-wider mt-1">Retry Needed</p>
                       </div>
                     )}
                   </div>
 
                   {/* Search & Filter Toolbar */}
-                  <div className="pt-2 border-t border-border flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                    
+                  <div className="pt-3 border-t border-slate-100 dark:border-zinc-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+
                     {/* Status Filter Tabs */}
-                    <div className="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0 scrollbar-hide text-xs font-bold">
+                    <div className="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0 scrollbar-hide text-xs font-semibold">
                       <button
                         type="button"
                         onClick={() => setStreamFilter('all')}
-                        className={`px-3 py-1.5 rounded-xl transition-all ${
+                        className={clsx(
+                          'shrink-0 px-3 py-1.5 rounded-xl transition border',
                           streamFilter === 'all'
-                            ? 'bg-primary text-white'
-                            : 'bg-slate-100/90 dark:bg-background text-slate-700 dark:text-textMuted hover:text-textPrimary border border-slate-200 dark:border-border'
-                        }`}
+                            ? 'bg-primary text-white border-primary'
+                            : 'bg-slate-50 dark:bg-[#09090B] text-slate-600 dark:text-zinc-300 border-slate-200 dark:border-zinc-800 hover:border-primary/40'
+                        )}
                       >
                         All ({totalChecked})
                       </button>
@@ -1645,11 +1663,12 @@ export default function IpoVerificationPage() {
                       <button
                         type="button"
                         onClick={() => setStreamFilter('allotted')}
-                        className={`px-3 py-1.5 rounded-xl transition-all ${
+                        className={clsx(
+                          'shrink-0 px-3 py-1.5 rounded-xl transition border',
                           streamFilter === 'allotted'
-                            ? 'bg-success text-white'
-                            : 'bg-slate-100/90 dark:bg-background text-slate-700 dark:text-textMuted hover:text-textPrimary border border-slate-200 dark:border-border'
-                        }`}
+                            ? 'bg-emerald-600 text-white border-emerald-600'
+                            : 'bg-slate-50 dark:bg-[#09090B] text-slate-600 dark:text-zinc-300 border-slate-200 dark:border-zinc-800 hover:border-emerald-400'
+                        )}
                       >
                         Allotted ({allottedCount})
                       </button>
@@ -1657,11 +1676,12 @@ export default function IpoVerificationPage() {
                       <button
                         type="button"
                         onClick={() => setStreamFilter('not_allotted')}
-                        className={`px-3 py-1.5 rounded-xl transition-all ${
+                        className={clsx(
+                          'shrink-0 px-3 py-1.5 rounded-xl transition border',
                           streamFilter === 'not_allotted'
-                            ? 'bg-primary text-white'
-                            : 'bg-slate-100/90 dark:bg-background text-slate-700 dark:text-textMuted hover:text-textPrimary border border-slate-200 dark:border-border'
-                        }`}
+                            ? 'bg-primary text-white border-primary'
+                            : 'bg-slate-50 dark:bg-[#09090B] text-slate-600 dark:text-zinc-300 border-slate-200 dark:border-zinc-800 hover:border-primary/40'
+                        )}
                       >
                         Not Allotted ({appliedNotAllottedCount})
                       </button>
@@ -1669,11 +1689,12 @@ export default function IpoVerificationPage() {
                       <button
                         type="button"
                         onClick={() => setStreamFilter('did_not_apply')}
-                        className={`px-3 py-1.5 rounded-xl transition-all ${
+                        className={clsx(
+                          'shrink-0 px-3 py-1.5 rounded-xl transition border',
                           streamFilter === 'did_not_apply'
-                            ? 'bg-danger text-white'
-                            : 'bg-slate-100/90 dark:bg-background text-slate-700 dark:text-textMuted hover:text-textPrimary border border-slate-200 dark:border-border'
-                        }`}
+                            ? 'bg-rose-600 text-white border-rose-600'
+                            : 'bg-slate-50 dark:bg-[#09090B] text-slate-600 dark:text-zinc-300 border-slate-200 dark:border-zinc-800 hover:border-rose-400'
+                        )}
                       >
                         Not Applied ({didNotApplyCount})
                       </button>
@@ -1682,11 +1703,12 @@ export default function IpoVerificationPage() {
                         <button
                           type="button"
                           onClick={() => setStreamFilter('error')}
-                          className={`px-3 py-1.5 rounded-xl transition-all ${
+                          className={clsx(
+                            'shrink-0 px-3 py-1.5 rounded-xl transition border',
                             streamFilter === 'error'
-                              ? 'bg-amber-500 text-white'
-                              : 'bg-slate-100/90 dark:bg-background text-slate-700 dark:text-textMuted hover:text-textPrimary border border-slate-200 dark:border-border'
-                          }`}
+                              ? 'bg-amber-600 text-white border-amber-600'
+                              : 'bg-slate-50 dark:bg-[#09090B] text-slate-600 dark:text-zinc-300 border-slate-200 dark:border-zinc-800 hover:border-amber-400'
+                          )}
                         >
                           Errors ({errorCount})
                         </button>
@@ -1695,19 +1717,19 @@ export default function IpoVerificationPage() {
 
                     {/* Search Field */}
                     <div className="relative min-w-[200px]">
-                      <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-textMuted" />
+                      <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-400 dark:text-zinc-500" />
                       <input
                         type="text"
                         value={streamSearch}
                         onChange={e => setStreamSearch(e.target.value)}
                         placeholder="Search Name / PAN..."
-                        className="w-full pl-8 pr-3 py-1.5 bg-background border border-border rounded-xl text-xs text-textPrimary placeholder:text-textMuted focus:outline-none focus:border-primary/50"
+                        className="w-full pl-8 pr-8 py-1.5 bg-slate-50 dark:bg-[#09090B] border border-slate-200 dark:border-zinc-800 rounded-xl text-xs text-slate-900 dark:text-zinc-100 placeholder:text-slate-400 dark:placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-primary/30"
                       />
                       {streamSearch && (
                         <button
                           type="button"
                           onClick={() => setStreamSearch('')}
-                          className="absolute right-2.5 top-1/2 -translate-y-1/2 text-textMuted hover:text-textPrimary"
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 dark:hover:text-zinc-200"
                         >
                           <X className="w-3 h-3" />
                         </button>
@@ -1718,40 +1740,42 @@ export default function IpoVerificationPage() {
 
                 {/* Streamed Results Cards List */}
                 {filteredResults.length === 0 ? (
-                  <div className="text-center py-10 bg-surface rounded-3xl border border-dashed border-border p-6 text-sm text-textMuted">
+                  <div className="text-center py-10 bg-white dark:bg-[#121217] rounded-2xl border border-dashed border-slate-200 dark:border-zinc-800 p-6 text-sm text-slate-500 dark:text-zinc-400">
                     No results match your active filter / search query.
                   </div>
                 ) : (
-                  <div className="space-y-3.5">
+                  <div className="space-y-3">
                     {filteredResults.map(result => (
                       <div
                         key={result.applicantId}
-                        className={`bg-surface rounded-2xl p-5 border shadow-sm transition-all ${
+                        className={clsx(
+                          'bg-white dark:bg-[#121217] rounded-2xl p-4 sm:p-5 border shadow-sm transition',
                           result.status === 'found'
                             ? result.records?.some(r => r.allottedShares > 0)
-                              ? 'border-success/40'
-                              : 'border-border'
+                              ? 'border-emerald-300 dark:border-emerald-500/40'
+                              : 'border-slate-200 dark:border-zinc-800'
                             : result.status === 'error'
-                              ? 'border-amber-500/30 bg-amber-500/5'
-                              : 'border-danger/20 bg-surfaceHover/50'
-                        }`}
+                              ? 'border-amber-300 dark:border-amber-500/35'
+                              : 'border-slate-200 dark:border-zinc-800'
+                        )}
                       >
                         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                          <div className="flex items-center gap-3.5 min-w-0">
-                            <div className={`w-10 h-10 rounded-xl flex items-center justify-center font-bold text-sm shrink-0 ${
+                          <div className="flex items-center gap-3 min-w-0">
+                            <div className={clsx(
+                              'w-10 h-10 rounded-xl flex items-center justify-center font-bold text-sm shrink-0 border',
                               result.status === 'found'
                                 ? result.records?.some(r => r.allottedShares > 0)
-                                  ? 'bg-success/10 text-success border border-success/20'
-                                  : 'bg-primary/10 text-primary border border-primary/20'
+                                  ? 'bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border-emerald-200 dark:border-emerald-500/25'
+                                  : 'bg-blue-50 dark:bg-blue-500/15 text-primary border-blue-200 dark:border-blue-500/25'
                                 : result.status === 'error'
-                                  ? 'bg-amber-500/10 text-amber-500 border border-amber-500/20'
-                                  : 'bg-danger/10 text-danger border border-danger/20'
-                            }`}>
+                                  ? 'bg-amber-50 dark:bg-amber-500/15 text-amber-700 dark:text-amber-400 border-amber-200 dark:border-amber-500/25'
+                                  : 'bg-rose-50 dark:bg-rose-500/15 text-rose-700 dark:text-rose-400 border-rose-200 dark:border-rose-500/25'
+                            )}>
                               {result.name.charAt(0).toUpperCase()}
                             </div>
                             <div className="min-w-0">
-                              <p className="text-sm font-bold text-textPrimary truncate">{result.name}</p>
-                              <p className="text-xs text-textMuted font-mono tracking-wider">{result.maskedPan}</p>
+                              <p className="text-sm font-bold text-slate-900 dark:text-zinc-100 truncate">{result.name}</p>
+                              <p className="text-xs text-slate-500 dark:text-zinc-400 font-mono tracking-wider">{result.maskedPan}</p>
                             </div>
                           </div>
 
@@ -1759,20 +1783,20 @@ export default function IpoVerificationPage() {
                           <div className="flex-shrink-0 self-start sm:self-center w-full sm:w-auto">
                             {result.status === 'found' ? (
                               result.records?.some(r => r.allottedShares > 0) ? (
-                                <div className="px-3 py-1.5 rounded-xl bg-emerald-50 text-emerald-800 border border-emerald-200 dark:bg-success/10 dark:text-success dark:border-success/20 text-xs font-black tracking-wide text-center">
+                                <div className="px-3 py-1 rounded-xl bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-400 dark:border-emerald-500/25 text-xs font-bold tracking-wide text-center">
                                   ALLOTTED 🎉
                                 </div>
                               ) : (
-                                <div className="px-3 py-1.5 rounded-xl bg-sky-50 text-sky-800 border border-sky-200 dark:bg-primary/10 dark:text-primary dark:border-primary/20 text-xs font-bold tracking-wide text-center">
+                                <div className="px-3 py-1 rounded-xl bg-sky-50 text-sky-700 border border-sky-200 dark:bg-sky-500/15 dark:text-sky-400 dark:border-sky-500/25 text-xs font-bold tracking-wide text-center">
                                   APPLIED (NOT ALLOTTED)
                                 </div>
                               )
                             ) : result.status === 'error' ? (
-                              <div className="px-3 py-1.5 rounded-xl bg-amber-50 text-amber-800 border border-amber-200 dark:bg-amber-500/10 dark:text-amber-500 dark:border-amber-500/20 text-xs font-bold tracking-wide text-center">
+                              <div className="px-3 py-1 rounded-xl bg-amber-50 text-amber-700 border border-amber-200 dark:bg-amber-500/15 dark:text-amber-400 dark:border-amber-500/25 text-xs font-bold tracking-wide text-center">
                                 RETRY NEEDED
                               </div>
                             ) : (
-                              <div className="px-3 py-1.5 rounded-xl bg-rose-50 text-rose-800 border border-rose-200 dark:bg-danger/10 dark:text-danger dark:border-danger/20 text-xs font-bold tracking-wide text-center">
+                              <div className="px-3 py-1 rounded-xl bg-rose-50 text-rose-700 border border-rose-200 dark:bg-rose-500/15 dark:text-rose-400 dark:border-rose-500/25 text-xs font-bold tracking-wide text-center">
                                 IPO NOT APPLIED
                               </div>
                             )}
@@ -1780,8 +1804,8 @@ export default function IpoVerificationPage() {
                         </div>
 
                         {result.status === 'error' && (
-                          <div className="mt-3 pt-2.5 border-t border-border flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                            <div className="text-xs text-amber-500 flex items-center gap-1.5 min-w-0">
+                          <div className="mt-3 pt-2.5 border-t border-slate-100 dark:border-zinc-800 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                            <div className="text-xs text-amber-600 dark:text-amber-400 flex items-center gap-1.5 min-w-0">
                               <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
                               <span className="truncate">{result.error || 'Verification query timed out. Please retry.'}</span>
                             </div>
@@ -1789,7 +1813,7 @@ export default function IpoVerificationPage() {
                               type="button"
                               onClick={() => handleRetrySingleApplicant(result.applicantId)}
                               disabled={bulkVerifying}
-                              className="px-3 py-1 rounded-xl bg-amber-500/15 text-amber-500 hover:bg-amber-500/25 border border-amber-500/30 text-xs font-bold transition-all shrink-0 flex items-center gap-1.5 self-start sm:self-center"
+                              className="px-3 py-1 rounded-xl bg-amber-50 dark:bg-amber-500/15 text-amber-700 dark:text-amber-400 hover:bg-amber-100 dark:hover:bg-amber-500/25 border border-amber-200 dark:border-amber-500/30 text-xs font-bold transition shrink-0 flex items-center gap-1.5 self-start sm:self-center"
                             >
                               <RefreshCw className={`w-3 h-3 ${bulkVerifying ? 'animate-spin' : ''}`} />
                               Retry Applicant
@@ -1799,29 +1823,29 @@ export default function IpoVerificationPage() {
 
                         {/* Detail Breakdown for Found Bids */}
                         {result.status === 'found' && result.records?.length > 0 && (
-                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 mt-4 pt-3.5 border-t border-border">
+                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 mt-3.5 pt-3.5 border-t border-slate-100 dark:border-zinc-800">
                             {result.records.map((rec, i) => (
                               <div key={i} className="contents">
-                                <div className="p-2.5 rounded-xl bg-background border border-border">
-                                  <p className="text-[10px] uppercase font-bold text-textMuted">Applied</p>
-                                  <p className="text-xs font-bold text-textPrimary mt-0.5">{rec.appliedShares != null ? `${rec.appliedShares.toLocaleString()} Shs` : '—'}</p>
+                                <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-[#09090B] border border-slate-200 dark:border-zinc-800">
+                                  <p className="text-[10px] uppercase font-semibold text-slate-500 dark:text-zinc-400">Applied</p>
+                                  <p className="text-xs font-mono font-bold text-slate-900 dark:text-zinc-100 mt-0.5">{rec.appliedShares != null ? `${rec.appliedShares.toLocaleString()} Shs` : '—'}</p>
                                 </div>
 
-                                <div className={`p-2.5 rounded-xl border ${rec.allottedShares > 0 ? 'bg-success/5 border-success/20' : 'bg-background border-border'}`}>
-                                  <p className="text-[10px] uppercase font-bold text-textMuted">Allotted</p>
-                                  <p className={`text-xs font-bold mt-0.5 ${rec.allottedShares > 0 ? 'text-success' : 'text-textPrimary'}`}>
+                                <div className={clsx('p-2.5 rounded-xl border', rec.allottedShares > 0 ? 'bg-emerald-50 dark:bg-emerald-500/10 border-emerald-200 dark:border-emerald-500/25' : 'bg-slate-50 dark:bg-[#09090B] border-slate-200 dark:border-zinc-800')}>
+                                  <p className="text-[10px] uppercase font-semibold text-slate-500 dark:text-zinc-400">Allotted</p>
+                                  <p className={clsx('text-xs font-mono font-bold mt-0.5', rec.allottedShares > 0 ? 'text-emerald-700 dark:text-emerald-400' : 'text-slate-900 dark:text-zinc-100')}>
                                     {rec.allottedShares != null ? `${rec.allottedShares.toLocaleString()} Shs` : '—'}
                                   </p>
                                 </div>
 
-                                <div className="p-2.5 rounded-xl bg-background border border-border">
-                                  <p className="text-[10px] uppercase font-bold text-textMuted">App No</p>
-                                  <p className="text-xs font-bold font-mono text-textPrimary mt-0.5 truncate">{rec.applicationNumber || '—'}</p>
+                                <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-[#09090B] border border-slate-200 dark:border-zinc-800">
+                                  <p className="text-[10px] uppercase font-semibold text-slate-500 dark:text-zinc-400">App No</p>
+                                  <p className="text-xs font-bold font-mono text-slate-900 dark:text-zinc-100 mt-0.5 truncate">{rec.applicationNumber || '—'}</p>
                                 </div>
 
-                                <div className="p-2.5 rounded-xl bg-background border border-border">
-                                  <p className="text-[10px] uppercase font-bold text-textMuted">Demat ID</p>
-                                  <p className="text-xs font-bold font-mono text-textPrimary mt-0.5 truncate">
+                                <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-[#09090B] border border-slate-200 dark:border-zinc-800">
+                                  <p className="text-[10px] uppercase font-semibold text-slate-500 dark:text-zinc-400">Demat ID</p>
+                                  <p className="text-xs font-bold font-mono text-slate-900 dark:text-zinc-100 mt-0.5 truncate">
                                     {rec.dpClientId ? (rec.dpClientId.length > 4 ? `************${rec.dpClientId.slice(-4)}` : rec.dpClientId) : '—'}
                                   </p>
                                 </div>
@@ -1831,7 +1855,7 @@ export default function IpoVerificationPage() {
                         )}
 
                         {result.status === 'not_found' && (
-                          <p className="text-xs text-textMuted mt-3 pt-2.5 border-t border-border">
+                          <p className="text-xs text-slate-500 dark:text-zinc-400 mt-3 pt-2.5 border-t border-slate-100 dark:border-zinc-800">
                             No active application bid was recorded for this applicant under {selectedSymbol?.symbol}.
                           </p>
                         )}
@@ -1845,306 +1869,315 @@ export default function IpoVerificationPage() {
         </div>
       </div>
 
-      {/* ── DELETE CONFIRMATION MODAL ────────────────────────────────────────── */}
-      <AnimatePresence>
-        {deleteConfirm && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
-            <motion.div
-              initial={{ scale: 0.95, opacity: 0 }}
-              animate={{ scale: 1, opacity: 1 }}
-              exit={{ scale: 0.95, opacity: 0 }}
-              className="bg-surface rounded-3xl p-6 border border-border shadow-2xl max-w-sm w-full space-y-4"
-            >
-              <h3 className="text-lg font-bold text-textPrimary">Remove Family Member</h3>
-              <p className="text-sm text-textMuted">
-                Are you sure you want to remove <span className="font-bold text-textPrimary">{deleteConfirm.name}</span> ({deleteConfirm.maskedPan}) from your portfolio?
-              </p>
-              <div className="flex items-center gap-3 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setDeleteConfirm(null)}
-                  className="flex-1 py-2.5 rounded-xl border border-border text-sm font-semibold text-textMuted hover:bg-surfaceHover transition-all"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleDeleteApplicant(deleteConfirm.id)}
-                  className="flex-1 py-2.5 rounded-xl bg-danger text-white text-sm font-semibold hover:bg-danger/90 transition-all"
-                >
-                  Remove
-                </button>
-              </div>
-            </motion.div>
-          </div>
-        )}
-      </AnimatePresence>
+      {/* ── PORTALED DELETE CONFIRMATION MODAL ───────────────────────────────── */}
+      {typeof document !== 'undefined' && createPortal(
+        <AnimatePresence>
+          {deleteConfirm && (
+            <div className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-black/65 backdrop-blur-sm">
+              <motion.div
+                initial={{ scale: 0.96, opacity: 0 }}
+                animate={{ scale: 1, opacity: 1 }}
+                exit={{ scale: 0.96, opacity: 0 }}
+                className="bg-white dark:bg-[#121217] rounded-2xl p-6 border border-slate-200 dark:border-zinc-800 shadow-2xl max-w-sm w-full space-y-4"
+              >
+                <h3 className="text-lg font-display font-bold text-slate-900 dark:text-zinc-100">Remove Family Member</h3>
+                <p className="text-sm text-slate-600 dark:text-zinc-400">
+                  Are you sure you want to remove <span className="font-semibold text-slate-900 dark:text-zinc-100">{deleteConfirm.name}</span> (<span className="font-mono">{deleteConfirm.maskedPan}</span>) from your portfolio?
+                </p>
+                <div className="flex items-center gap-3 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setDeleteConfirm(null)}
+                    className="flex-1 py-2.5 rounded-xl border border-slate-200 dark:border-zinc-800 text-sm font-semibold text-slate-700 dark:text-zinc-300 hover:bg-slate-50 dark:hover:bg-zinc-800 transition"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteApplicant(deleteConfirm.id)}
+                    className="flex-1 py-2.5 rounded-xl bg-rose-600 text-white text-sm font-semibold hover:bg-rose-700 transition"
+                  >
+                    Remove
+                  </button>
+                </div>
+              </motion.div>
+            </div>
+          )}
+        </AnimatePresence>,
+        document.body
+      )}
 
-      {/* ── HISTORICAL CHECK BREAKDOWN MODAL ──────────────────────────────────── */}
-      <AnimatePresence>
-        {showHistoryModal && selectedHistoryCheck && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-md">
-            <motion.div
-              initial={{ scale: 0.95, opacity: 0 }}
-              animate={{ scale: 1, opacity: 1 }}
-              exit={{ scale: 0.95, opacity: 0 }}
-              className="bg-surface rounded-3xl p-6 sm:p-8 border border-border shadow-2xl max-w-4xl w-full max-h-[90vh] flex flex-col space-y-6 overflow-hidden"
-            >
-              {/* Modal Header */}
-              <div className="flex items-start justify-between gap-4 pb-4 border-b border-border">
-                <div className="space-y-1">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <span className="px-2.5 py-0.5 rounded-full bg-primary/10 text-primary border border-primary/20 text-[10px] font-extrabold uppercase tracking-wide">
-                      {selectedHistoryCheck.registrar || 'KFINTECH'}
-                    </span>
-                    {selectedHistoryCheck.type === 'AUTO' ? (
-                      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-cyan-500/10 text-cyan-600 dark:text-cyan-400 border border-cyan-500/20 text-[10px] font-extrabold tracking-wide">
-                        <Zap className="w-3 h-3" /> Automated Drop Check
+      {/* ── PORTALED HISTORICAL CHECK BREAKDOWN MODAL ────────────────────────── */}
+      {typeof document !== 'undefined' && createPortal(
+        <AnimatePresence>
+          {showHistoryModal && selectedHistoryCheck && (
+            <div className="fixed inset-0 z-[70] flex items-center justify-center p-3 sm:p-5 bg-black/65 backdrop-blur-md">
+              <motion.div
+                initial={{ scale: 0.96, opacity: 0 }}
+                animate={{ scale: 1, opacity: 1 }}
+                exit={{ scale: 0.96, opacity: 0 }}
+                className="bg-white dark:bg-[#121217] rounded-2xl p-5 sm:p-6 border border-slate-200 dark:border-zinc-800 shadow-2xl max-w-4xl w-full max-h-[90dvh] flex flex-col gap-4 overflow-hidden"
+              >
+                {/* Modal Header */}
+                <div className="flex items-start justify-between gap-4 pb-4 border-b border-slate-200 dark:border-zinc-800 shrink-0">
+                  <div className="space-y-1 min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="px-2.5 py-0.5 rounded-full bg-blue-50 dark:bg-blue-500/15 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-500/25 text-[10px] font-bold uppercase tracking-wide">
+                        {selectedHistoryCheck.registrar || 'KFINTECH'}
                       </span>
-                    ) : (
-                      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-slate-500/10 text-slate-600 dark:text-slate-300 border border-slate-500/20 text-[10px] font-bold tracking-wide">
-                        <UserCheck className="w-3 h-3" /> Manual Portfolio Check
+                      {selectedHistoryCheck.type === 'AUTO' ? (
+                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-cyan-50 dark:bg-cyan-500/10 text-cyan-700 dark:text-cyan-400 border border-cyan-200 dark:border-cyan-500/25 text-[10px] font-bold">
+                          <Zap className="w-3 h-3" /> Automated Drop Check
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-slate-100 dark:bg-[#09090B] text-slate-700 dark:text-zinc-300 border border-slate-200 dark:border-zinc-800 text-[10px] font-semibold">
+                          <UserCheck className="w-3 h-3" /> Manual Portfolio Check
+                        </span>
+                      )}
+                      <span className="text-xs font-mono text-slate-500 dark:text-zinc-400 flex items-center gap-1">
+                        <Clock className="w-3 h-3" />
+                        Checked at {formatCheckedTime(selectedHistoryCheck.checkedAt)}
                       </span>
-                    )}
-                    <span className="text-xs text-textMuted flex items-center gap-1">
-                      <Clock className="w-3 h-3" />
-                      Checked at {formatCheckedTime(selectedHistoryCheck.checkedAt)}
-                    </span>
+                    </div>
+                    <h2 className="text-lg sm:text-xl font-display font-bold text-slate-900 dark:text-zinc-100 tracking-tight truncate">
+                      {selectedHistoryCheck.ipoName || selectedHistoryCheck.symbol}
+                    </h2>
+                    <p className="text-xs font-mono text-slate-500 dark:text-zinc-400">
+                      Symbol: {selectedHistoryCheck.symbol}
+                    </p>
                   </div>
-                  <h2 className="text-xl font-black text-textPrimary tracking-tight">
-                    {selectedHistoryCheck.ipoName || selectedHistoryCheck.symbol}
-                  </h2>
-                  <p className="text-xs font-mono text-textMuted">
-                    Symbol: {selectedHistoryCheck.symbol}
-                  </p>
+
+                  <button
+                    type="button"
+                    onClick={() => setShowHistoryModal(false)}
+                    className="w-9 h-9 rounded-xl text-slate-500 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-zinc-800 flex items-center justify-center transition shrink-0"
+                  >
+                    <X className="w-5 h-5" />
+                  </button>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={() => setShowHistoryModal(false)}
-                  className="w-9 h-9 rounded-xl text-textMuted hover:text-textPrimary hover:bg-surfaceHover flex items-center justify-center transition-all shrink-0"
-                >
-                  <X className="w-5 h-5" />
-                </button>
-              </div>
+                {/* Counters */}
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 shrink-0">
+                  <div className="p-3 rounded-xl bg-slate-50 dark:bg-[#09090B] border border-slate-200 dark:border-zinc-800 text-center">
+                    <p className="text-lg sm:text-xl font-mono font-bold text-slate-900 dark:text-zinc-100 tabular-nums">
+                      {selectedHistoryCheck.summary?.total ?? selectedHistoryCheck.results?.length ?? 0}
+                    </p>
+                    <p className="text-[10px] font-semibold text-slate-500 dark:text-zinc-400 uppercase tracking-wider mt-0.5">Total Checked</p>
+                  </div>
 
-              {/* Counters */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                <div className="p-3.5 rounded-2xl bg-background border border-border text-center">
-                  <p className="text-xl font-black text-textPrimary">
-                    {selectedHistoryCheck.summary?.total ?? selectedHistoryCheck.results?.length ?? 0}
-                  </p>
-                  <p className="text-[10px] font-extrabold text-textMuted uppercase tracking-wider mt-0.5">Total Checked</p>
+                  <div className="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/25 text-center">
+                    <p className="text-lg sm:text-xl font-mono font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
+                      {selectedHistoryCheck.summary?.allotted ?? 0}
+                    </p>
+                    <p className="text-[10px] font-semibold text-emerald-800 dark:text-emerald-400 uppercase tracking-wider mt-0.5">Allotted 🎉</p>
+                  </div>
+
+                  <div className="p-3 rounded-xl bg-sky-50 dark:bg-sky-500/10 border border-sky-200 dark:border-sky-500/25 text-center">
+                    <p className="text-lg sm:text-xl font-mono font-bold text-sky-700 dark:text-sky-400 tabular-nums">
+                      {selectedHistoryCheck.summary?.notAllotted ?? 0}
+                    </p>
+                    <p className="text-[10px] font-semibold text-sky-800 dark:text-sky-400 uppercase tracking-wider mt-0.5">Not Allotted</p>
+                  </div>
+
+                  <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/25 text-center">
+                    <p className="text-lg sm:text-xl font-mono font-bold text-rose-700 dark:text-rose-400 tabular-nums">
+                      {selectedHistoryCheck.summary?.notFound ?? 0}
+                    </p>
+                    <p className="text-[10px] font-semibold text-rose-800 dark:text-rose-400 uppercase tracking-wider mt-0.5">Did Not Apply</p>
+                  </div>
                 </div>
 
-                <div className="p-3.5 rounded-2xl bg-emerald-50/80 border border-emerald-200/80 dark:bg-success/5 dark:border-success/15 text-center">
-                  <p className="text-xl font-black text-emerald-700 dark:text-success">
-                    {selectedHistoryCheck.summary?.allotted ?? 0}
-                  </p>
-                  <p className="text-[10px] font-extrabold text-emerald-800 dark:text-success uppercase tracking-wider mt-0.5">Allotted 🎉</p>
-                </div>
+                {/* Modal Search & Filter Toolbar */}
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 shrink-0">
+                  <div className="relative flex-1">
+                    <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 dark:text-zinc-500" />
+                    <input
+                      type="text"
+                      value={modalSearch}
+                      onChange={e => setModalSearch(e.target.value)}
+                      placeholder="Search applicant name or PAN..."
+                      className="w-full pl-10 pr-8 py-2 bg-slate-50 dark:bg-[#09090B] border border-slate-200 dark:border-zinc-800 rounded-xl text-xs text-slate-900 dark:text-zinc-100 placeholder:text-slate-400 dark:placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-primary/30"
+                    />
+                    {modalSearch && (
+                      <button
+                        type="button"
+                        onClick={() => setModalSearch('')}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 dark:hover:text-zinc-200"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
 
-                <div className="p-3.5 rounded-2xl bg-sky-50/80 border border-sky-200/80 dark:bg-primary/5 dark:border-primary/10 text-center">
-                  <p className="text-xl font-black text-sky-700 dark:text-primary">
-                    {selectedHistoryCheck.summary?.notAllotted ?? 0}
-                  </p>
-                  <p className="text-[10px] font-extrabold text-sky-800 dark:text-primary uppercase tracking-wider mt-0.5">Not Allotted</p>
-                </div>
-
-                <div className="p-3.5 rounded-2xl bg-rose-50/80 border border-rose-200/80 dark:bg-danger/5 dark:border-danger/10 text-center">
-                  <p className="text-xl font-black text-rose-700 dark:text-danger">
-                    {selectedHistoryCheck.summary?.notFound ?? 0}
-                  </p>
-                  <p className="text-[10px] font-extrabold text-rose-800 dark:text-danger uppercase tracking-wider mt-0.5">Did Not Apply</p>
-                </div>
-              </div>
-
-              {/* Modal Search & Filter Toolbar */}
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-2">
-                <div className="relative flex-1">
-                  <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-textMuted" />
-                  <input
-                    type="text"
-                    value={modalSearch}
-                    onChange={e => setModalSearch(e.target.value)}
-                    placeholder="Search applicant name or PAN..."
-                    className="w-full pl-10 pr-8 py-2 bg-background border border-border rounded-xl text-xs text-textPrimary placeholder:text-textMuted focus:outline-none focus:border-primary/50"
-                  />
-                  {modalSearch && (
+                  <div className="flex items-center gap-1.5 overflow-x-auto text-xs font-semibold scrollbar-hide pb-0.5">
                     <button
                       type="button"
-                      onClick={() => setModalSearch('')}
-                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-textMuted hover:text-textPrimary"
+                      onClick={() => setModalFilter('all')}
+                      className={clsx(
+                        'shrink-0 px-3 py-1.5 rounded-xl border transition',
+                        modalFilter === 'all'
+                          ? 'bg-primary text-white border-primary'
+                          : 'bg-slate-50 dark:bg-[#09090B] text-slate-600 dark:text-zinc-300 border-slate-200 dark:border-zinc-800'
+                      )}
                     >
-                      <X className="w-3.5 h-3.5" />
+                      All ({selectedHistoryCheck.results?.length ?? 0})
                     </button>
+                    <button
+                      type="button"
+                      onClick={() => setModalFilter('allotted')}
+                      className={clsx(
+                        'shrink-0 px-3 py-1.5 rounded-xl border transition',
+                        modalFilter === 'allotted'
+                          ? 'bg-emerald-600 text-white border-emerald-600'
+                          : 'bg-slate-50 dark:bg-[#09090B] text-slate-600 dark:text-zinc-300 border-slate-200 dark:border-zinc-800'
+                      )}
+                    >
+                      Allotted ({selectedHistoryCheck.summary?.allotted ?? 0})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setModalFilter('not_allotted')}
+                      className={clsx(
+                        'shrink-0 px-3 py-1.5 rounded-xl border transition',
+                        modalFilter === 'not_allotted'
+                          ? 'bg-primary text-white border-primary'
+                          : 'bg-slate-50 dark:bg-[#09090B] text-slate-600 dark:text-zinc-300 border-slate-200 dark:border-zinc-800'
+                      )}
+                    >
+                      Not Allotted ({selectedHistoryCheck.summary?.notAllotted ?? 0})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setModalFilter('not_applied')}
+                      className={clsx(
+                        'shrink-0 px-3 py-1.5 rounded-xl border transition',
+                        modalFilter === 'not_applied'
+                          ? 'bg-rose-600 text-white border-rose-600'
+                          : 'bg-slate-50 dark:bg-[#09090B] text-slate-600 dark:text-zinc-300 border-slate-200 dark:border-zinc-800'
+                      )}
+                    >
+                      Not Applied ({selectedHistoryCheck.summary?.notFound ?? 0})
+                    </button>
+                  </div>
+                </div>
+
+                {/* Scrollable Applicant Results Table */}
+                <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-[#09090B] divide-y divide-slate-200 dark:divide-zinc-800">
+                  {modalFilteredResults.length === 0 ? (
+                    <div className="p-8 text-center text-sm text-slate-500 dark:text-zinc-400">
+                      {modalSearch ? 'No applicants match your search query.' : 'No applicant bid records found.'}
+                    </div>
+                  ) : (
+                    modalFilteredResults.map((r, i) => {
+                      const isAllotted = Number(r.sharesAllotted || 0) > 0 || r.status === 'allotted'
+                      const isNotAllotted = r.status === 'not_allotted'
+
+                      return (
+                        <div key={r.id || r.applicantId || i} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-white dark:hover:bg-[#121217] transition">
+                          <div className="space-y-1 min-w-0">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="w-6 h-6 rounded-lg bg-white dark:bg-[#121217] border border-slate-200 dark:border-zinc-800 text-[10px] font-mono font-bold text-slate-500 dark:text-zinc-400 flex items-center justify-center shrink-0">
+                                #{i + 1}
+                              </span>
+                              <span className="text-sm font-bold text-slate-900 dark:text-zinc-100">{r.name || 'Family Member'}</span>
+                              <span className="text-xs font-mono px-2 py-0.5 rounded-md bg-white dark:bg-[#121217] border border-slate-200 dark:border-zinc-800 text-slate-500 dark:text-zinc-400">
+                                {r.maskedPan || 'XXXX'}
+                              </span>
+                            </div>
+
+                            <div className="flex items-center gap-3 text-xs text-slate-500 dark:text-zinc-400 flex-wrap pt-0.5">
+                              {r.dpId && r.dpId !== 'N/A' && (
+                                <span className="flex items-center gap-1 font-mono">
+                                  DP/Client: <strong className="text-slate-900 dark:text-zinc-100">{r.dpId}</strong>
+                                </span>
+                              )}
+                              {r.appNo && r.appNo !== 'N/A' && (
+                                <span className="flex items-center gap-1 font-mono">
+                                  App No: <strong className="text-slate-900 dark:text-zinc-100">{r.appNo}</strong>
+                                </span>
+                              )}
+                              {r.category && (
+                                <span className="px-2 py-0.5 rounded bg-white dark:bg-[#121217] border border-slate-200 dark:border-zinc-800 text-[10px] font-medium">
+                                  {r.category}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-3 self-start sm:self-center shrink-0">
+                            <div className="text-left sm:text-right">
+                              {isAllotted ? (
+                                <div>
+                                  <span className="text-sm font-mono font-bold text-emerald-700 dark:text-emerald-400">
+                                    {r.sharesAllotted} Shs Allotted
+                                  </span>
+                                  {r.appliedShares > 0 && (
+                                    <p className="text-[10px] font-mono text-slate-500 dark:text-zinc-400">Applied: {r.appliedShares} Shs</p>
+                                  )}
+                                </div>
+                              ) : isNotAllotted ? (
+                                <div>
+                                  <span className="text-xs font-mono font-bold text-sky-700 dark:text-sky-400">
+                                    0 Shs Allotted
+                                  </span>
+                                  {r.appliedShares > 0 && (
+                                    <p className="text-[10px] font-mono text-slate-500 dark:text-zinc-400">Applied: {r.appliedShares} Shs</p>
+                                  )}
+                                </div>
+                              ) : (
+                                <span className="text-xs font-medium text-slate-500 dark:text-zinc-400">
+                                  No Bid Found
+                                </span>
+                              )}
+                            </div>
+
+                            <div>
+                              {isAllotted ? (
+                                <span className="px-3 py-1 rounded-xl bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-500/25 text-xs font-bold tracking-wide">
+                                  ALLOTTED
+                                </span>
+                              ) : isNotAllotted ? (
+                                <span className="px-3 py-1 rounded-xl bg-sky-50 dark:bg-sky-500/15 text-sky-700 dark:text-sky-400 border border-sky-200 dark:border-sky-500/25 text-xs font-bold tracking-wide">
+                                  NOT ALLOTTED
+                                </span>
+                              ) : (
+                                <span className="px-3 py-1 rounded-xl bg-rose-50 dark:bg-rose-500/15 text-rose-700 dark:text-rose-400 border border-rose-200 dark:border-rose-500/25 text-xs font-semibold">
+                                  NOT APPLIED
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      )
+                    })
                   )}
                 </div>
 
-                <div className="flex items-center gap-1.5 overflow-x-auto text-xs font-bold scrollbar-hide">
+                {/* Modal Footer */}
+                <div className="flex items-center justify-between gap-3 pt-3 border-t border-slate-200 dark:border-zinc-800 shrink-0">
                   <button
                     type="button"
-                    onClick={() => setModalFilter('all')}
-                    className={`px-3 py-1.5 rounded-xl transition-all ${
-                      modalFilter === 'all'
-                        ? 'bg-primary text-white'
-                        : 'bg-background text-textMuted hover:text-textPrimary border border-border'
-                    }`}
+                    onClick={() => setShowHistoryModal(false)}
+                    className="px-4 py-2 rounded-xl border border-slate-200 dark:border-zinc-800 text-xs font-semibold text-slate-700 dark:text-zinc-300 hover:bg-slate-50 dark:hover:bg-zinc-800 transition"
                   >
-                    All ({selectedHistoryCheck.results?.length ?? 0})
+                    Close
                   </button>
+
                   <button
                     type="button"
-                    onClick={() => setModalFilter('allotted')}
-                    className={`px-3 py-1.5 rounded-xl transition-all ${
-                      modalFilter === 'allotted'
-                        ? 'bg-success text-white'
-                        : 'bg-background text-textMuted hover:text-textPrimary border border-border'
-                    }`}
+                    onClick={() => handleLoadHistoryIntoWorkspace(selectedHistoryCheck)}
+                    className="px-4 sm:px-5 py-2 rounded-xl bg-primary text-white hover:bg-primary/90 text-xs font-bold transition flex items-center gap-2 shadow-sm"
                   >
-                    Allotted ({selectedHistoryCheck.summary?.allotted ?? 0})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setModalFilter('not_allotted')}
-                    className={`px-3 py-1.5 rounded-xl transition-all ${
-                      modalFilter === 'not_allotted'
-                        ? 'bg-primary text-white'
-                        : 'bg-background text-textMuted hover:text-textPrimary border border-border'
-                    }`}
-                  >
-                    Not Allotted ({selectedHistoryCheck.summary?.notAllotted ?? 0})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setModalFilter('not_applied')}
-                    className={`px-3 py-1.5 rounded-xl transition-all ${
-                      modalFilter === 'not_applied'
-                        ? 'bg-danger text-white'
-                        : 'bg-background text-textMuted hover:text-textPrimary border border-border'
-                    }`}
-                  >
-                    Not Applied ({selectedHistoryCheck.summary?.notFound ?? 0})
+                    <ArrowUpRight className="w-4 h-4" />
+                    <span>Load into Workspace Table</span>
                   </button>
                 </div>
-              </div>
-
-              {/* Scrollable Applicant Results Table */}
-              <div className="flex-1 overflow-y-auto max-h-[55vh] sm:max-h-[60vh] rounded-2xl border border-border bg-background divide-y divide-border scrollbar-thin scrollbar-thumb-border hover:scrollbar-thumb-textMuted">
-                {modalFilteredResults.length === 0 ? (
-                  <div className="p-8 text-center text-sm text-textMuted">
-                    {modalSearch ? 'No applicants match your search query.' : 'No applicant bid records found.'}
-                  </div>
-                ) : (
-                  modalFilteredResults.map((r, i) => {
-                    const isAllotted = Number(r.sharesAllotted || 0) > 0 || r.status === 'allotted'
-                    const isNotAllotted = r.status === 'not_allotted'
-                    const isNotFound = r.status === 'not_found'
-
-                    return (
-                      <div key={r.id || r.applicantId || i} className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-surface transition-all">
-                        <div className="space-y-1">
-                          <div className="flex items-center gap-2">
-                            <span className="w-6 h-6 rounded-lg bg-surface border border-border text-[10px] font-mono font-bold text-textMuted flex items-center justify-center shrink-0">
-                              #{i + 1}
-                            </span>
-                            <span className="text-sm font-bold text-textPrimary">{r.name || 'Family Member'}</span>
-                            <span className="text-xs font-mono px-2 py-0.5 rounded-md bg-surface border border-border text-textMuted">
-                              {r.maskedPan || 'XXXX'}
-                            </span>
-                          </div>
-
-                          <div className="flex items-center gap-3 text-xs text-textMuted flex-wrap pt-0.5">
-                            {r.dpId && r.dpId !== 'N/A' && (
-                              <span className="flex items-center gap-1 font-mono">
-                                DP/Client: <strong className="text-textPrimary">{r.dpId}</strong>
-                              </span>
-                            )}
-                            {r.appNo && r.appNo !== 'N/A' && (
-                              <span className="flex items-center gap-1 font-mono">
-                                App No: <strong className="text-textPrimary">{r.appNo}</strong>
-                              </span>
-                            )}
-                            {r.category && (
-                              <span className="px-2 py-0.5 rounded bg-surface border border-border text-[10px] font-medium">
-                                {r.category}
-                              </span>
-                            )}
-                          </div>
-                        </div>
-
-                        <div className="flex items-center gap-3 self-start sm:self-center shrink-0">
-                          <div className="text-right">
-                            {isAllotted ? (
-                              <div>
-                                <span className="text-sm font-black text-emerald-600 dark:text-emerald-400">
-                                  {r.sharesAllotted} Shs Allotted
-                                </span>
-                                {r.appliedShares > 0 && (
-                                  <p className="text-[10px] text-textMuted">Applied: {r.appliedShares} Shs</p>
-                                )}
-                              </div>
-                            ) : isNotAllotted ? (
-                              <div>
-                                <span className="text-xs font-bold text-sky-600 dark:text-sky-400">
-                                  0 Shs Allotted
-                                </span>
-                                {r.appliedShares > 0 && (
-                                  <p className="text-[10px] text-textMuted">Applied: {r.appliedShares} Shs</p>
-                                )}
-                              </div>
-                            ) : (
-                              <span className="text-xs font-medium text-textMuted">
-                                No Bid Found
-                              </span>
-                            )}
-                          </div>
-
-                          <div>
-                            {isAllotted ? (
-                              <span className="px-3 py-1.5 rounded-xl bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30 text-xs font-black tracking-wide">
-                                ALLOTTED
-                              </span>
-                            ) : isNotAllotted ? (
-                              <span className="px-3 py-1.5 rounded-xl bg-sky-500/10 text-sky-600 dark:text-sky-400 border border-sky-500/20 text-xs font-bold tracking-wide">
-                                NOT ALLOTTED
-                              </span>
-                            ) : (
-                              <span className="px-3 py-1.5 rounded-xl bg-rose-500/10 text-rose-600 dark:text-rose-400 border border-rose-500/20 text-xs font-medium">
-                                NOT APPLIED
-                              </span>
-                            )}
-                          </div>
-                        </div>
-                      </div>
-                    )
-                  })
-                )}
-              </div>
-
-              {/* Modal Footer */}
-              <div className="flex items-center justify-between gap-3 pt-3 border-t border-border">
-                <button
-                  type="button"
-                  onClick={() => setShowHistoryModal(false)}
-                  className="px-4 py-2.5 rounded-xl border border-border text-xs font-semibold text-textMuted hover:bg-surfaceHover transition-all"
-                >
-                  Close
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => handleLoadHistoryIntoWorkspace(selectedHistoryCheck)}
-                  className="px-5 py-2.5 rounded-xl bg-primary text-white hover:bg-primaryHover text-xs font-bold transition-all flex items-center gap-2 shadow-sm"
-                >
-                  <ArrowUpRight className="w-4 h-4" />
-                  Load into Workspace Table
-                </button>
-              </div>
-            </motion.div>
-          </div>
-        )}
-      </AnimatePresence>
+              </motion.div>
+            </div>
+          )}
+        </AnimatePresence>,
+        document.body
+      )}
 
       <UpgradePromptModal
         isOpen={upgradeModal.open}

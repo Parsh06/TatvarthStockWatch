@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react'
+import { createPortal } from 'react-dom'
 import { X, Share2, Copy, Check, MessageCircle, Twitter, Send, ExternalLink, Sparkles } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { apiClient } from '../../services/apiClient'
@@ -155,9 +156,9 @@ export default function ShareBasketModal({ isOpen, onClose, watchlist = [] }) {
     selectAll()
   }
 
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-fade-in">
-      <div className="relative w-full max-w-xl bg-surface border border-border rounded-2xl shadow-2xl p-6 text-textPrimary flex flex-col max-h-[90vh]">
+  return createPortal(
+    <div className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-black/65 backdrop-blur-sm animate-fade-in">
+      <div className="relative z-10 w-full max-w-xl bg-white dark:bg-[#121217] border border-slate-200 dark:border-zinc-800 rounded-3xl shadow-2xl p-6 text-textPrimary flex flex-col max-h-[90dvh] overflow-hidden">
         {/* Header */}
         <div className="flex items-center justify-between pb-4 border-b border-border">
           <div className="flex items-center gap-2.5">
@@ -408,6 +409,7 @@ export default function ShareBasketModal({ isOpen, onClose, watchlist = [] }) {
           )}
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   )
 }

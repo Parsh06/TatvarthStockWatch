@@ -42,11 +42,11 @@ function ScriptCard({ script, annStats = {}, onOpenDrawer, bulkMode, isSelected,
       <div
         onClick={handleCardClick}
         className={clsx(
-          'relative flex flex-col overflow-hidden rounded-2xl cursor-pointer transition-all duration-300 group animate-fade-in-up h-full',
+          'relative flex flex-col overflow-hidden rounded-2xl cursor-pointer transition-all duration-200 group h-full border shadow-sm',
           removing && 'opacity-40 scale-[0.98] pointer-events-none',
           isSelected
-            ? 'glass-panel ring-2 ring-primary/50 bg-primary/5'
-            : 'glass-panel glass-panel--interactive bg-gradient-to-br from-surface to-surface/30'
+            ? 'bg-blue-50/70 dark:bg-primary/10 border-primary ring-2 ring-primary/30'
+            : 'bg-white dark:bg-[#121217] border-slate-200 dark:border-zinc-800 hover:border-slate-300 dark:hover:border-zinc-700 hover:-translate-y-0.5 hover:shadow-md'
         )}
       >
         {/* Subtle top glow line */}
@@ -130,7 +130,7 @@ function ScriptCard({ script, annStats = {}, onOpenDrawer, bulkMode, isSelected,
               onClick={(e) => { e.stopPropagation(); setConfirmOpen(true) }}
               aria-label={`Remove ${script.scriptName} from watchlist`}
               title="Remove from watchlist"
-              className="w-10 h-10 flex-shrink-0 flex items-center justify-center text-textMuted hover:text-rose-600 dark:hover:text-red-400 bg-slate-100 dark:bg-surface/40 hover:bg-rose-50 dark:hover:bg-red-500/10 rounded-xl transition-all duration-200 border border-slate-200 dark:border-transparent hover:border-rose-200 dark:hover:border-red-500/20 shadow-sm hover:-translate-y-0.5"
+              className="w-10 h-10 flex-shrink-0 flex items-center justify-center text-textMuted hover:text-rose-600 dark:hover:text-red-400 bg-slate-100 dark:bg-[#18181F] hover:bg-rose-50 dark:hover:bg-red-500/10 rounded-xl transition-all duration-200 border border-slate-200 dark:border-zinc-800 hover:border-rose-200 dark:hover:border-red-500/30 shadow-sm"
             >
               <Trash2 className="w-4 h-4" />
             </button>

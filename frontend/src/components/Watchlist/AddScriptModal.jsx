@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react'
+import { createPortal } from 'react-dom'
 import { X, Star, CheckCircle2, TrendingUp, TrendingDown, ArrowUpRight, ArrowDownRight } from 'lucide-react'
 import clsx from 'clsx'
 import { useWatchlist } from '../../contexts/WatchlistContext'
@@ -111,13 +112,13 @@ export default function AddScriptModal({ isOpen, onClose }) {
   const up  = liveQuote?.pctChange != null && liveQuote.pctChange >= 0
   const ltp = liveQuote?.ltp
 
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-      <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={onClose} />
+  return createPortal(
+    <div className="fixed inset-0 z-[70] flex items-center justify-center p-4">
+      <div className="fixed inset-0 bg-black/65 backdrop-blur-sm" onClick={onClose} />
 
-      {/* KEY: no overflow-hidden so dropdown is never clipped */}
-      <div className="relative bg-surface border border-border rounded-2xl w-full max-w-md shadow-2xl flex flex-col"
-           style={{ maxHeight: '92vh' }}>
+      {/* KEY: no overflow-hidden on step 1 so search dropdown is never clipped */}
+      <div className="relative z-10 bg-white dark:bg-[#121217] border border-slate-200 dark:border-zinc-800 rounded-3xl w-full max-w-md shadow-2xl flex flex-col"
+           style={{ maxHeight: '90dvh' }}>
 
         {/* Header */}
         <div className="flex items-center justify-between px-5 py-4 border-b border-border flex-shrink-0">
@@ -299,6 +300,7 @@ export default function AddScriptModal({ isOpen, onClose }) {
           </div>
         )}
       </div>
-    </div>
+    </div>,
+    document.body
   )
 }

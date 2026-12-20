@@ -47,61 +47,56 @@ export default function AnnouncementFilters({ filters, onChange, categoryCounts 
   const hasFilters = filters.exchange || filters.category || filters.search
 
   return (
-    <div className="space-y-3">
+    <div className="space-y-3.5">
       {/* Row 1: search + exchange pills + clear */}
-      <div className="flex flex-wrap gap-3 items-center">
+      <div className="flex flex-wrap gap-2.5 items-center">
         <div className="relative flex-1 min-w-[200px]">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-textMuted" />
+          <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 dark:text-zinc-500" />
           <input
             type="text"
             value={filters.search}
             onChange={update('search')}
-            placeholder="Search company, code, subject…"
-            className="w-full bg-surface border border-border rounded-xl pl-10 pr-4 py-2 sm:py-2.5 text-textPrimary placeholder-textMuted/50 focus:outline-none focus:ring-1 focus:ring-primary/50 shadow-sm text-sm transition-all"
+            placeholder="Search company, scrip code, or filing subject..."
+            className="w-full bg-slate-50 dark:bg-[#09090B] border border-slate-200 dark:border-zinc-800 rounded-xl pl-10 pr-4 py-2 text-slate-900 dark:text-zinc-100 placeholder:text-slate-400 dark:placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-primary/30 text-sm transition"
           />
         </div>
 
         {/* Exchange toggle pills */}
-        <div className="flex items-center bg-slate-100 dark:bg-surface border border-slate-200 dark:border-border rounded-xl p-1 h-[40px] sm:h-[42px] shadow-sm">
-          <button
-            onClick={() => onChange({ ...filters, exchange: 'BSE' })}
-            className={clsx(
-              "flex items-center gap-2 px-4 py-1.5 text-sm font-medium rounded-md transition-all h-full",
-              filters.exchange === 'BSE' ? "bg-white dark:bg-primary/20 text-primary shadow-sm font-semibold" : "text-textMuted hover:text-textPrimary"
-            )}
-          >
-            BSE
-          </button>
-          <button
-            onClick={() => onChange({ ...filters, exchange: 'NSE' })}
-            className={clsx(
-              "flex items-center gap-2 px-4 py-1.5 text-sm font-medium rounded-md transition-all h-full",
-              filters.exchange === 'NSE' ? "bg-white dark:bg-primary/20 text-primary shadow-sm font-semibold" : "text-textMuted hover:text-textPrimary"
-            )}
-          >
-            NSE
-          </button>
-          <button
-            onClick={() => onChange({ ...filters, exchange: '' })}
-            className={clsx(
-              "flex items-center gap-2 px-4 py-1.5 text-sm font-medium rounded-md transition-all h-full",
-              !filters.exchange ? "bg-white dark:bg-primary/20 text-primary shadow-sm font-semibold" : "text-textMuted hover:text-textPrimary"
-            )}
-          >
-            BOTH
-          </button>
+        <div className="flex items-center bg-slate-100 dark:bg-[#09090B] border border-slate-200 dark:border-zinc-800 rounded-xl p-1 h-[38px] shrink-0">
+          {['BSE', 'NSE', ''].map((ex) => {
+            const label = ex || 'BOTH'
+            const active = filters.exchange === ex
+            return (
+              <button
+                key={label}
+                type="button"
+                onClick={() => onChange({ ...filters, exchange: ex })}
+                className={clsx(
+                  'px-3.5 py-1 text-xs font-semibold rounded-lg transition h-full',
+                  active
+                    ? 'bg-white dark:bg-[#121217] text-primary shadow-sm border border-slate-200/80 dark:border-zinc-700'
+                    : 'text-slate-500 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100'
+                )}
+              >
+                {label}
+              </button>
+            )
+          })}
         </div>
 
         {hasFilters && (
-          <button onClick={clearAll}
-            className="flex items-center gap-1.5 px-4 py-2.5 text-textMuted hover:text-textPrimary border border-slate-200 dark:border-white/5 hover:border-slate-300 dark:hover:border-textMuted/50 rounded-xl text-sm transition font-semibold bg-slate-100 hover:bg-slate-200 dark:bg-black/20 dark:hover:bg-black/40 shadow-sm">
-            <X className="w-4 h-4" /> Clear all
+          <button
+            type="button"
+            onClick={clearAll}
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-600 dark:text-zinc-300 hover:text-slate-900 dark:hover:text-white border border-slate-200 dark:border-zinc-800 rounded-xl transition bg-slate-50 hover:bg-slate-100 dark:bg-[#09090B] dark:hover:bg-zinc-800"
+          >
+            <X className="w-3.5 h-3.5" /> Clear
           </button>
         )}
       </div>
 
-      {/* Row 2: category chips */}
-      <div className="flex flex-wrap gap-2">
+      {/* Row 2: category chips — scrollable horizontally on mobile, wrap on desktop */}
+      <div className="flex items-center gap-2 overflow-x-auto sm:flex-wrap scrollbar-hide pb-0.5">
         {CATEGORIES.map(({ value, color }) => {
           const count    = categoryCounts[value] || 0
           const isActive = filters.category === value
@@ -109,18 +104,19 @@ export default function AnnouncementFilters({ filters, onChange, categoryCounts 
           return (
             <button
               key={value}
+              type="button"
               onClick={() => toggleCategory(value)}
               className={clsx(
-                'flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium border transition',
+                'shrink-0 flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium border transition',
                 isActive ? c.active : c.base,
-                count === 0 && !isActive && 'opacity-40'
+                count === 0 && !isActive && 'opacity-45 hover:opacity-80'
               )}
             >
-              {value}
+              <span>{value}</span>
               {count > 0 && (
                 <span className={clsx(
-                  'min-w-[18px] px-1 py-0.5 rounded-full text-[10px] font-bold text-center',
-                  isActive ? 'bg-white/25 text-white' : 'bg-black/15'
+                  'min-w-[18px] px-1.5 py-0.2 rounded-full text-[10px] font-mono font-bold text-center',
+                  isActive ? 'bg-white/25 text-white' : 'bg-black/10 dark:bg-white/10'
                 )}>
                   {count}
                 </span>

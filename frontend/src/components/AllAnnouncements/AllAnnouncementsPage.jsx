@@ -60,18 +60,18 @@ const KNOWN_CATEGORIES = [
 ]
 
 
-function StatCard({ label, value, sub, color = 'text-textPrimary', icon: Icon, iconColor }) {
+function StatCard({ label, value, sub, color = 'text-slate-900 dark:text-zinc-100', icon: Icon, iconColor }) {
   return (
-    <div className="glass-panel border-t-2 border-t-white/10 rounded-2xl p-5 hover:-translate-y-1 transition-transform flex items-center gap-4">
+    <div className="bg-white dark:bg-[#121217] border border-slate-200 dark:border-zinc-800 rounded-2xl p-4 sm:p-5 shadow-sm flex items-center gap-3.5 transition-colors hover:border-slate-300 dark:hover:border-zinc-700">
       {Icon && (
-        <div className={clsx('w-12 h-12 rounded-xl flex items-center justify-center flex-shrink-0 shadow-inner', iconColor || 'bg-primary/20 text-primary')}>
-          <Icon className="w-6 h-6" />
+        <div className={clsx('w-11 h-11 rounded-xl flex items-center justify-center flex-shrink-0 border border-slate-200/70 dark:border-zinc-800', iconColor || 'bg-primary/10 text-primary')}>
+          <Icon className="w-5 h-5" />
         </div>
       )}
-      <div>
-        <p className="text-[11px] font-semibold tracking-tight text-textMuted uppercase mb-1">{label}</p>
-        <p className={clsx('text-2xl font-bold font-display tabular-nums tracking-tight', color)}>{value}</p>
-        {sub && <p className="text-[10px] font-medium text-textMuted mt-0.5 opacity-80">{sub}</p>}
+      <div className="min-w-0">
+        <p className="text-[11px] font-semibold tracking-wider text-slate-500 dark:text-zinc-400 uppercase mb-0.5 truncate">{label}</p>
+        <p className={clsx('text-xl sm:text-2xl font-bold font-mono tabular-nums tracking-tight', color)}>{value}</p>
+        {sub && <p className="text-[11px] font-medium text-slate-400 dark:text-zinc-500 mt-0.5 truncate">{sub}</p>}
       </div>
     </div>
   )
@@ -282,51 +282,80 @@ export default function AllAnnouncementsPage() {
   const companyFiltered  = codeFilter && result  // true when showing a specific company's data
 
   return (
-    <PageTransition className="space-y-6 pb-12">
-      {/* ── Header ── */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-xl font-semibold text-textPrimary">All Announcements</h1>
-          <p className="text-sm text-textMuted mt-0.5">Browse all corporate filings across every listed company (BSE + NSE)</p>
+    <PageTransition className="space-y-5 pb-12">
+      {/* ── Executive Header Card ── */}
+      <div className="bg-white dark:bg-[#121217] border border-slate-200 dark:border-zinc-800 rounded-2xl p-5 sm:p-6 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="flex items-start gap-3">
+          <div className="w-10 h-10 rounded-xl bg-primary/10 border border-primary/25 flex items-center justify-center shrink-0">
+            <Bell className="w-5 h-5 text-primary" />
+          </div>
+          <div>
+            <h1 className="text-xl sm:text-2xl font-display font-bold text-slate-900 dark:text-zinc-100 tracking-tight">
+              All Market Announcements
+            </h1>
+            <p className="text-xs sm:text-sm text-slate-500 dark:text-zinc-400 mt-0.5">
+              Browse live &amp; historical corporate filings across every listed company on BSE &amp; NSE
+            </p>
+          </div>
         </div>
         {result && (
-          <button onClick={() => exportToXLSX(filtered, `bse_announcements_${toYYYYMMDD(fromDate)}_${toYYYYMMDD(toDate)}.xlsx`)}
+          <button
+            onClick={() => exportToXLSX(filtered, `bse_announcements_${toYYYYMMDD(fromDate)}_${toYYYYMMDD(toDate)}.xlsx`)}
             disabled={!filtered.length}
-            className="flex items-center gap-2 px-4 py-2 border border-border text-sm font-medium text-textMuted hover:text-emerald-400 hover:border-emerald-500/40 disabled:opacity-40 rounded-lg transition">
-            <Download className="w-4 h-4" /> Export Excel
+            className="inline-flex items-center justify-center gap-2 px-4 py-2 border border-slate-200 dark:border-zinc-800 bg-slate-50 hover:bg-slate-100 dark:bg-[#09090B] dark:hover:bg-zinc-800 text-xs sm:text-sm font-medium text-slate-700 dark:text-zinc-200 hover:text-emerald-700 dark:hover:text-emerald-400 hover:border-emerald-300 dark:hover:border-emerald-500/40 disabled:opacity-45 rounded-xl transition shrink-0"
+          >
+            <Download className="w-4 h-4" />
+            <span>Export Excel</span>
           </button>
         )}
       </div>
 
-      {/* ── Filters card ── */}
-      <div className="glass-panel rounded-2xl p-6 space-y-5 shadow-2xl">
-        {/* Quick range buttons */}
-        <div className="flex flex-wrap gap-2">
-          {QUICK_RANGES.map((r) => (
-            <button key={r.label} onClick={() => applyQuickRange(r)}
-              className={clsx('text-[11px] px-3 py-1.5 sm:px-4 sm:py-2 rounded-xl font-semibold transition hover:-translate-y-0.5 shadow-sm border',
-                fromDate === r.from() && toDate === r.to()
-                  ? 'bg-primary/20 border-primary text-primary'
-                  : 'bg-surface border-border text-textMuted hover:border-primary/40 hover:text-textPrimary')}>
-              {r.label}
-            </button>
-          ))}
+      {/* ── Filters Card ── */}
+      <div className="bg-white dark:bg-[#121217] border border-slate-200 dark:border-zinc-800 rounded-2xl p-4 sm:p-5 space-y-4 shadow-sm">
+        {/* Quick range pills — scrollable on mobile */}
+        <div className="flex items-center gap-2 overflow-x-auto scrollbar-hide pb-0.5">
+          {QUICK_RANGES.map((r) => {
+            const active = fromDate === r.from() && toDate === r.to()
+            return (
+              <button
+                key={r.label}
+                type="button"
+                onClick={() => applyQuickRange(r)}
+                className={clsx(
+                  'shrink-0 text-xs px-3.5 py-1.5 rounded-xl font-semibold transition border',
+                  active
+                    ? 'bg-primary text-white border-primary shadow-sm'
+                    : 'bg-slate-50 dark:bg-[#09090B] border-slate-200 dark:border-zinc-800 text-slate-600 dark:text-zinc-400 hover:border-primary/40 hover:text-slate-900 dark:hover:text-zinc-100'
+                )}
+              >
+                {r.label}
+              </button>
+            )
+          })}
         </div>
 
         {/* Main filter row */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
           <div>
-            <label className="block text-[10px] sm:text-[11px] font-semibold text-textMuted uppercase tracking-wider mb-1.5">From Date</label>
-            <input type="date" value={fromDate} onChange={(e) => setFromDate(e.target.value)}
-              className="w-full bg-surface border border-border rounded-xl px-3 py-2 text-sm text-textPrimary focus:outline-none focus:border-primary/60 focus:ring-1 focus:ring-primary/50 shadow-inner transition-all cursor-pointer" />
+            <label className="block text-[11px] font-semibold text-slate-500 dark:text-zinc-400 uppercase tracking-wider mb-1.5">From Date</label>
+            <input
+              type="date"
+              value={fromDate}
+              onChange={(e) => setFromDate(e.target.value)}
+              className="w-full bg-slate-50 dark:bg-[#09090B] border border-slate-200 dark:border-zinc-800 rounded-xl px-3 py-2 text-sm font-mono text-slate-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-primary/30 cursor-pointer dark:[color-scheme:dark]"
+            />
           </div>
           <div>
-            <label className="block text-[10px] sm:text-[11px] font-semibold text-textMuted uppercase tracking-wider mb-1.5">To Date</label>
-            <input type="date" value={toDate} onChange={(e) => setToDate(e.target.value)}
-              className="w-full bg-surface border border-border rounded-xl px-3 py-2 text-sm text-textPrimary focus:outline-none focus:border-primary/60 focus:ring-1 focus:ring-primary/50 shadow-inner transition-all cursor-pointer" />
+            <label className="block text-[11px] font-semibold text-slate-500 dark:text-zinc-400 uppercase tracking-wider mb-1.5">To Date</label>
+            <input
+              type="date"
+              value={toDate}
+              onChange={(e) => setToDate(e.target.value)}
+              className="w-full bg-slate-50 dark:bg-[#09090B] border border-slate-200 dark:border-zinc-800 rounded-xl px-3 py-2 text-sm font-mono text-slate-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-primary/30 cursor-pointer dark:[color-scheme:dark]"
+            />
           </div>
           <div className="col-span-2 sm:col-span-1">
-            <label className="block text-[10px] sm:text-[11px] font-semibold text-textMuted uppercase tracking-wider mb-1.5">Filter by Script</label>
+            <label className="block text-[11px] font-semibold text-slate-500 dark:text-zinc-400 uppercase tracking-wider mb-1.5">Filter by Script</label>
             <ScriptSearchInput
               placeholder="Search company…"
               onSelect={(item) => { setCodeFilter(item ? item.bseCode : ''); setCodeLabel(item ? item.scripName : ''); setResult(null) }}
@@ -334,12 +363,12 @@ export default function AllAnnouncementsPage() {
             />
           </div>
           <div className="col-span-2 sm:col-span-1">
-            <label className="block text-[10px] sm:text-[11px] font-semibold text-textMuted uppercase tracking-wider mb-1.5">Category</label>
+            <label className="block text-[11px] font-semibold text-slate-500 dark:text-zinc-400 uppercase tracking-wider mb-1.5">Category</label>
             <div className="relative">
               <select
                 value={catFilter}
                 onChange={(e) => { setCatFilter(e.target.value); setPage(1) }}
-                className="w-full bg-surface border border-border rounded-xl px-3 py-2 text-sm text-textPrimary focus:outline-none focus:border-primary/60 focus:ring-1 focus:ring-primary/50 shadow-inner transition-all appearance-none pr-8 cursor-pointer"
+                className="w-full bg-slate-50 dark:bg-[#09090B] border border-slate-200 dark:border-zinc-800 rounded-xl px-3 py-2 text-sm text-slate-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-primary/30 appearance-none pr-8 cursor-pointer"
               >
                 <option value="">All Categories</option>
                 {result && categoryOptions.length > 0
@@ -351,66 +380,66 @@ export default function AllAnnouncementsPage() {
                     ))
                 }
               </select>
-              <ChevronDown className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-textMuted pointer-events-none" />
+              <ChevronDown className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 dark:text-zinc-500 pointer-events-none" />
             </div>
           </div>
         </div>
 
-        <div className="flex items-center gap-4 flex-wrap justify-between mt-2">
-          <div className="flex items-center gap-4 flex-wrap w-full lg:w-auto">
-            <button onClick={() => fetchAnnouncements(true)} disabled={loading || isRefreshing}
-              className="flex items-center justify-center gap-2 px-6 py-2.5 bg-primary hover:bg-primary/90 disabled:opacity-60 text-white rounded-xl text-sm font-semibold shadow-lg shadow-primary/20 hover:shadow-primary/30 transition w-full sm:w-auto">
+        <div className="flex items-center gap-3 flex-wrap justify-between pt-1">
+          <div className="flex items-center gap-3 flex-wrap w-full lg:w-auto">
+            <button
+              onClick={() => fetchAnnouncements(true)}
+              disabled={loading || isRefreshing}
+              className="flex items-center justify-center gap-2 px-5 py-2.5 bg-primary hover:bg-primary/90 disabled:opacity-60 text-white rounded-xl text-sm font-semibold shadow-sm transition w-full sm:w-auto"
+            >
               <RefreshCw className={clsx('w-4 h-4', (loading || isRefreshing) && 'animate-spin')} />
-              {loading ? 'Fetching…' : isRefreshing ? 'Syncing…' : 'Fetch Announcements'}
+              <span>{loading ? 'Fetching…' : isRefreshing ? 'Syncing…' : 'Fetch Announcements'}</span>
             </button>
-            
+
             {/* Exchange Switch */}
-            <div className="flex items-center bg-surface border border-border rounded-xl p-1 shadow-inner h-[40px] sm:h-[42px] w-full sm:w-auto">
-              <button
-                onClick={() => setExchange('BSE')}
-                className={clsx(
-                  "flex-1 sm:flex-none flex items-center justify-center gap-2 px-3 sm:px-5 text-sm font-semibold rounded-lg transition-all h-full",
-                  exchange === 'BSE' ? "bg-primary/20 text-primary shadow-sm" : "text-textMuted hover:text-textPrimary"
-                )}
-              >
-                BSE
-              </button>
-              <button
-                onClick={() => setExchange('NSE')}
-                className={clsx(
-                  "flex-1 sm:flex-none flex items-center justify-center gap-2 px-3 sm:px-5 text-sm font-semibold rounded-lg transition-all h-full",
-                  exchange === 'NSE' ? "bg-primary/20 text-primary shadow-sm" : "text-textMuted hover:text-textPrimary"
-                )}
-              >
-                NSE
-              </button>
-              <button
-                onClick={() => setExchange('BOTH')}
-                className={clsx(
-                  "flex-1 sm:flex-none flex items-center justify-center gap-2 px-3 sm:px-5 text-sm font-semibold rounded-lg transition-all h-full",
-                  exchange === 'BOTH' ? "bg-primary/20 text-primary shadow-sm" : "text-textMuted hover:text-textPrimary"
-                )}
-              >
-                BOTH
-              </button>
+            <div className="flex items-center bg-slate-100 dark:bg-[#09090B] border border-slate-200 dark:border-zinc-800 rounded-xl p-1 h-[40px] w-full sm:w-auto">
+              {['BSE', 'NSE', 'BOTH'].map((ex) => (
+                <button
+                  key={ex}
+                  type="button"
+                  onClick={() => setExchange(ex)}
+                  className={clsx(
+                    'flex-1 sm:flex-none px-4 text-xs sm:text-sm font-semibold rounded-lg transition h-full',
+                    exchange === ex
+                      ? 'bg-white dark:bg-[#121217] text-primary shadow-sm border border-slate-200/80 dark:border-zinc-700'
+                      : 'text-slate-500 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100'
+                  )}
+                >
+                  {ex}
+                </button>
+              ))}
             </div>
           </div>
-          {watchlist.length > 0 && result && (
-            <button onClick={() => { setOnlyWatchlist((v) => !v); setPage(1) }}
-              className={clsx('flex items-center gap-2 px-4 py-2.5 rounded-lg text-sm font-medium border transition',
-                onlyWatchlist
-                  ? 'bg-warning/15 border-warning/40 text-warning'
-                  : 'border-border text-textMuted hover:text-textPrimary hover:border-border/80')}>
-              <Star className={clsx('w-4 h-4', onlyWatchlist && 'fill-warning')} />
-              Watchlist only {onlyWatchlist && `(${watchlistMatched})`}
-            </button>
-          )}
-          {activeFilters > 0 && (
-            <button onClick={() => { setCatFilter(''); setCodeFilter(''); setCodeLabel(''); setSearch(''); setOnlyWatchlist(false); setPage(1); setResult(null) }}
-              className="flex items-center gap-1.5 px-3 py-2 text-xs text-textMuted hover:text-danger border border-border hover:border-danger/40 rounded-lg transition">
-              <X className="w-3.5 h-3.5" /> Clear filters ({activeFilters})
-            </button>
-          )}
+
+          <div className="flex items-center gap-2 flex-wrap">
+            {watchlist.length > 0 && result && (
+              <button
+                onClick={() => { setOnlyWatchlist((v) => !v); setPage(1) }}
+                className={clsx(
+                  'inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold border transition',
+                  onlyWatchlist
+                    ? 'bg-amber-50 dark:bg-amber-500/15 border-amber-300 dark:border-amber-500/40 text-amber-700 dark:text-amber-300'
+                    : 'bg-slate-50 dark:bg-[#09090B] border-slate-200 dark:border-zinc-800 text-slate-600 dark:text-zinc-300 hover:border-primary/40'
+                )}
+              >
+                <Star className={clsx('w-3.5 h-3.5', onlyWatchlist ? 'fill-amber-500 text-amber-500' : 'text-amber-500')} />
+                <span>Watchlist only {onlyWatchlist && `(${watchlistMatched})`}</span>
+              </button>
+            )}
+            {activeFilters > 0 && (
+              <button
+                onClick={() => { setCatFilter(''); setCodeFilter(''); setCodeLabel(''); setSearch(''); setOnlyWatchlist(false); setPage(1); setResult(null) }}
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-600 dark:text-zinc-300 hover:text-rose-600 dark:hover:text-rose-400 border border-slate-200 dark:border-zinc-800 hover:border-rose-300 dark:hover:border-rose-500/40 bg-slate-50 dark:bg-[#09090B] rounded-xl transition"
+              >
+                <X className="w-3.5 h-3.5" /> Clear ({activeFilters})
+              </button>
+            )}
+          </div>
         </div>
       </div>
 
@@ -421,7 +450,7 @@ export default function AllAnnouncementsPage() {
 
       {/* ── Error ── */}
       {error && (
-        <div className="flex items-center gap-3 px-4 py-3 bg-danger/10 border border-danger/30 rounded-xl text-sm text-danger">
+        <div className="flex items-center gap-3 px-4 py-3 bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/30 rounded-2xl text-sm text-rose-700 dark:text-rose-400">
           <AlertCircle className="w-4 h-4 flex-shrink-0" /> {error}
         </div>
       )}
@@ -434,78 +463,120 @@ export default function AllAnnouncementsPage() {
         <div className="space-y-4">
           {/* Company scope banner — shown when a specific script is selected */}
           {companyFiltered && (
-            <div className="flex items-start gap-3 px-4 py-3 bg-primary/8 border border-primary/25 rounded-xl text-sm">
+            <div className="flex items-start gap-3 px-4 py-3 bg-blue-50 dark:bg-blue-500/10 border border-blue-200 dark:border-blue-500/25 rounded-2xl text-sm">
               <Info className="w-4 h-4 text-primary flex-shrink-0 mt-0.5" />
               <div>
-                <span className="font-semibold text-textPrimary">{codeLabel}</span>
-                <span className="text-textMuted ml-1.5">
+                <span className="font-semibold text-slate-900 dark:text-zinc-100">{codeLabel}</span>
+                <span className="text-slate-600 dark:text-zinc-400 ml-1.5">
                   — {baseList.length > 0
-                    ? <><strong className="text-textPrimary">{baseList.length}</strong> announcement{baseList.length !== 1 ? 's' : ''} found in the selected period</>
-                    : <span className="text-warning font-medium">No announcements found for this company in the selected period</span>
+                    ? <><strong className="font-mono text-slate-900 dark:text-zinc-100">{baseList.length}</strong> announcement{baseList.length !== 1 ? 's' : ''} found in the selected period</>
+                    : <span className="text-amber-700 dark:text-amber-400 font-medium">No announcements found for this company in the selected period</span>
                   }
                 </span>
-                <span className="text-textMuted opacity-60 ml-1 text-xs">
-                  (BSE fetches all {result.rawTotal?.toLocaleString()} filings then filters)
+                <span className="text-slate-400 dark:text-zinc-500 ml-1.5 text-xs">
+                  (Fetched across {result.rawTotal?.toLocaleString()} filings)
                 </span>
               </div>
             </div>
           )}
 
           {/* Stats */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
             <StatCard
               label={companyFiltered ? 'This Company' : 'Total Fetched'}
               value={companyFiltered ? baseList.length.toLocaleString() : (result.rawTotal?.toLocaleString() ?? 0)}
-              icon={Bell} iconColor="bg-primary/10"
+              icon={Bell}
+              iconColor="bg-blue-50 dark:bg-blue-500/10 text-blue-600 dark:text-blue-400"
               sub={companyFiltered ? `${result.rawTotal?.toLocaleString()} total fetched` : undefined}
             />
             <StatCard
               label="After Filter"
               value={filtered.length.toLocaleString()}
-              icon={Filter} iconColor="bg-blue-500/10" color="text-primary"
+              icon={Filter}
+              iconColor="bg-indigo-50 dark:bg-indigo-500/10 text-indigo-600 dark:text-indigo-400"
+              color="text-primary"
             />
-            <StatCard label="In Your Watchlist" value={watchlistMatched.toLocaleString()} icon={Star}    iconColor="bg-warning/10"  color="text-warning" />
-            <StatCard label="Critical"          value={criticalCount.toLocaleString()}    icon={AlertCircle} iconColor="bg-danger/10" color={criticalCount > 0 ? 'text-danger' : 'text-textMuted'} />
+            <StatCard
+              label="In Watchlist"
+              value={watchlistMatched.toLocaleString()}
+              icon={Star}
+              iconColor="bg-amber-50 dark:bg-amber-500/10 text-amber-500"
+              color="text-amber-600 dark:text-amber-400"
+            />
+            <StatCard
+              label="Critical"
+              value={criticalCount.toLocaleString()}
+              icon={AlertCircle}
+              iconColor="bg-rose-50 dark:bg-rose-500/10 text-rose-500"
+              color={criticalCount > 0 ? 'text-rose-600 dark:text-rose-400' : 'text-slate-500 dark:text-zinc-400'}
+            />
           </div>
 
-          {/* Category chips — built from filtered scope when company is selected, else all items */}
+          {/* Category chips — scrollable horizontally on mobile */}
           {categoryOptions.length > 0 && baseList.length > 0 && (
-            <div className="flex flex-wrap gap-2 items-center">
-              <button onClick={() => { setCatFilter(''); setPage(1) }}
-                className={clsx('inline-flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-full border transition font-medium',
-                  !catFilter ? 'bg-primary/15 border-primary/40 text-primary' : 'border-border text-textMuted hover:border-primary/30 hover:text-textPrimary')}>
-                All <span className="opacity-70">{(companyFiltered ? baseList : allItems).length.toLocaleString()}</span>
-              </button>
-              {(showAllCategories ? categoryOptions : categoryOptions.slice(0, 16)).map(([cat, cnt]) => (
-                <button key={cat} onClick={() => { setCatFilter(c => c === cat ? '' : cat); setPage(1) }}
-                  className={clsx('inline-flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-full border transition font-medium',
-                    catFilter === cat || (catFilter.toLowerCase() === 'result' && cat.toLowerCase().includes('result'))
-                      ? 'bg-primary/15 border-primary/40 text-primary'
-                      : 'border-border text-textMuted hover:border-primary/30 hover:text-textPrimary')}>
-                  {cat} <span className="opacity-60">{cnt.toLocaleString()}</span>
-                </button>
-              ))}
-              {categoryOptions.length > 16 && (
+            <div className="bg-white dark:bg-[#121217] border border-slate-200 dark:border-zinc-800 rounded-2xl p-3 shadow-sm">
+              <div className="flex items-center gap-2 overflow-x-auto sm:flex-wrap scrollbar-hide pb-0.5">
                 <button
-                  onClick={() => setShowAllCategories(v => !v)}
-                  className="inline-flex items-center gap-1 text-xs px-3 py-1.5 rounded-full border border-dashed border-primary/40 text-primary hover:bg-primary/10 transition font-medium"
+                  onClick={() => { setCatFilter(''); setPage(1) }}
+                  className={clsx(
+                    'shrink-0 inline-flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-full border transition font-medium',
+                    !catFilter
+                      ? 'bg-primary text-white border-primary shadow-sm'
+                      : 'bg-slate-50 dark:bg-[#09090B] border-slate-200 dark:border-zinc-800 text-slate-600 dark:text-zinc-400 hover:border-primary/40 hover:text-slate-900 dark:hover:text-zinc-100'
+                  )}
                 >
-                  {showAllCategories ? 'Show Less' : `+${categoryOptions.length - 16} More`}
+                  <span>All</span>
+                  <span className={clsx('font-mono text-[10px]', !catFilter ? 'text-white/80' : 'text-slate-400 dark:text-zinc-500')}>
+                    {(companyFiltered ? baseList : allItems).length.toLocaleString()}
+                  </span>
                 </button>
-              )}
+                {(showAllCategories ? categoryOptions : categoryOptions.slice(0, 16)).map(([cat, cnt]) => {
+                  const isActive = catFilter === cat || (catFilter.toLowerCase() === 'result' && cat.toLowerCase().includes('result'))
+                  return (
+                    <button
+                      key={cat}
+                      onClick={() => { setCatFilter(c => c === cat ? '' : cat); setPage(1) }}
+                      className={clsx(
+                        'shrink-0 inline-flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-full border transition font-medium',
+                        isActive
+                          ? 'bg-primary text-white border-primary shadow-sm'
+                          : 'bg-slate-50 dark:bg-[#09090B] border-slate-200 dark:border-zinc-800 text-slate-600 dark:text-zinc-400 hover:border-primary/40 hover:text-slate-900 dark:hover:text-zinc-100'
+                      )}
+                    >
+                      <span>{cat}</span>
+                      <span className={clsx('font-mono text-[10px]', isActive ? 'text-white/80' : 'text-slate-400 dark:text-zinc-500')}>
+                        {cnt.toLocaleString()}
+                      </span>
+                    </button>
+                  )
+                })}
+                {categoryOptions.length > 16 && (
+                  <button
+                    onClick={() => setShowAllCategories(v => !v)}
+                    className="shrink-0 inline-flex items-center gap-1 text-xs px-3 py-1.5 rounded-full border border-dashed border-primary/40 text-primary hover:bg-primary/10 transition font-semibold"
+                  >
+                    {showAllCategories ? 'Show Less' : `+${categoryOptions.length - 16} More`}
+                  </button>
+                )}
+              </div>
             </div>
           )}
 
           {/* In-results search */}
           {(companyFiltered ? baseList.length > 0 : true) && (
             <div className="relative">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-textMuted pointer-events-none" />
-              <input value={search} onChange={(e) => { setSearch(e.target.value); setPage(1) }}
-                placeholder={companyFiltered ? `Search within ${codeLabel} announcements…` : 'Search — company name, BSE code, subject…'}
-                className="w-full pl-9 pr-4 py-2.5 bg-surface border border-border rounded-xl text-sm text-textPrimary placeholder-textMuted focus:outline-none focus:border-primary/60" />
+              <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 dark:text-zinc-500 pointer-events-none" />
+              <input
+                value={search}
+                onChange={(e) => { setSearch(e.target.value); setPage(1) }}
+                placeholder={companyFiltered ? `Search within ${codeLabel} announcements…` : 'Search within fetched filings — company name, BSE code, subject…'}
+                className="w-full pl-10 pr-9 py-2.5 bg-white dark:bg-[#121217] border border-slate-200 dark:border-zinc-800 rounded-xl text-sm text-slate-900 dark:text-zinc-100 placeholder:text-slate-400 dark:placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-primary/30 shadow-sm"
+              />
               {search && (
-                <button onClick={() => { setSearch(''); setPage(1) }}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 p-0.5 text-textMuted hover:text-textPrimary transition">
+                <button
+                  onClick={() => { setSearch(''); setPage(1) }}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700 dark:hover:text-zinc-200 transition"
+                >
                   <X className="w-4 h-4" />
                 </button>
               )}
@@ -514,76 +585,89 @@ export default function AllAnnouncementsPage() {
 
           {/* Active filter summary line */}
           {activeFilters > 0 && filtered.length > 0 && (
-            <p className="text-xs text-textMuted px-1">
-              Showing <strong className="text-textPrimary">{filtered.length.toLocaleString()}</strong>
-              {!companyFiltered && <span> of <strong className="text-textPrimary">{allItems.length.toLocaleString()}</strong></span>} announcements
-              {catFilter && <span className="ml-1">· Category: <span className="text-primary">{catFilter}</span></span>}
-              {onlyWatchlist && <span className="ml-1">· <span className="text-warning">Watchlist only</span></span>}
+            <p className="text-xs text-slate-500 dark:text-zinc-400 px-1">
+              Showing <strong className="font-mono text-slate-900 dark:text-zinc-100">{filtered.length.toLocaleString()}</strong>
+              {!companyFiltered && <span> of <strong className="font-mono text-slate-900 dark:text-zinc-100">{allItems.length.toLocaleString()}</strong></span>} announcements
+              {catFilter && <span className="ml-1.5">· Category: <span className="text-primary font-medium">{catFilter}</span></span>}
+              {onlyWatchlist && <span className="ml-1.5">· <span className="text-amber-600 dark:text-amber-400 font-medium">Watchlist only</span></span>}
             </p>
           )}
 
           {/* Cards */}
           {filtered.length === 0 ? (
-            <div className="flex flex-col items-center justify-center py-16 text-center">
-              <Bell className="w-10 h-10 text-textMuted mb-4" />
+            <div className="bg-white dark:bg-[#121217] border border-slate-200 dark:border-zinc-800 rounded-2xl flex flex-col items-center justify-center py-16 px-4 text-center">
+              <Bell className="w-10 h-10 text-slate-300 dark:text-zinc-600 mb-3" />
               {companyFiltered && baseList.length === 0 ? (
                 <>
-                  <p className="text-textPrimary text-sm font-semibold mb-1">
+                  <p className="text-slate-900 dark:text-zinc-100 text-sm font-semibold mb-1">
                     No announcements for {codeLabel}
                   </p>
-                  <p className="text-textMuted text-xs max-w-xs">
+                  <p className="text-slate-500 dark:text-zinc-400 text-xs max-w-xs">
                     <strong>{codeLabel}</strong> (BSE: {codeFilter}) did not file any announcements on BSE
                     during {fromDate} to {toDate}.
                   </p>
-                  <p className="text-textMuted text-xs mt-2 opacity-60">
-                    Try a wider date range or check the BSE website directly.
+                  <p className="text-slate-400 dark:text-zinc-500 text-xs mt-2">
+                    Try a wider date range or check the exchange website directly.
                   </p>
                 </>
               ) : (
                 <>
-                  <p className="text-textMuted text-sm font-medium">No announcements match your current filters</p>
-                  <button onClick={() => { setCatFilter(''); setSearch(''); setOnlyWatchlist(false); setExchange('BOTH'); setCodeFilter(''); setCodeLabel('') }}
-                    className="mt-3 text-xs text-primary hover:underline">Clear all filters</button>
+                  <p className="text-slate-600 dark:text-zinc-300 text-sm font-medium">No announcements match your current filters</p>
+                  <button
+                    onClick={() => { setCatFilter(''); setSearch(''); setOnlyWatchlist(false); setExchange('BOTH'); setCodeFilter(''); setCodeLabel('') }}
+                    className="mt-3 text-xs font-semibold text-primary hover:underline"
+                  >
+                    Clear all filters
+                  </button>
                 </>
               )}
             </div>
           ) : (
-            <div className="space-y-2">
+            <div className="space-y-3">
               {paginated.map((a) => {
                 const inWatchlist = isItemInWatchlist(a)
                 const displayCode = a.bseCode || (a.exchange === 'BSE' ? a.scriptCode : (/^\d+$/.test(a.scriptCode) ? a.scriptCode : ''))
                 return (
-                  <div key={a.id || `${a.bseCode || a.scriptCode || a.nseSymbol}-${a.announcementDate}`}
+                  <div
+                    key={a.id || `${a.bseCode || a.scriptCode || a.nseSymbol}-${a.announcementDate}`}
                     className={clsx(
-                      'group bg-surface border rounded-xl p-4 flex gap-3 hover:border-primary/40 transition-all',
-                      inWatchlist ? 'border-warning/25 ring-1 ring-warning/10' : 'border-border',
-                      a.critical && 'border-danger/30 ring-1 ring-danger/10'
-                    )}>
+                      'group bg-white dark:bg-[#121217] border rounded-2xl p-4 sm:p-5 flex gap-3.5 hover:border-primary/40 transition-all shadow-sm',
+                      a.critical
+                        ? 'border-rose-300 dark:border-rose-500/35 ring-1 ring-rose-500/10'
+                        : inWatchlist
+                        ? 'border-amber-300 dark:border-amber-500/35 ring-1 ring-amber-500/10'
+                        : 'border-slate-200 dark:border-zinc-800'
+                    )}
+                  >
                     {/* Color bar */}
-                    <div className={clsx('w-1 rounded-full flex-shrink-0',
-                      a.critical ? 'bg-danger' : inWatchlist ? 'bg-warning' : 'bg-primary/40')}
-                      style={{ minHeight: 52 }} />
+                    <div
+                      className={clsx(
+                        'w-1 rounded-full flex-shrink-0',
+                        a.critical ? 'bg-rose-500' : inWatchlist ? 'bg-amber-500' : 'bg-blue-500/60'
+                      )}
+                      style={{ minHeight: 52 }}
+                    />
                     <div className="flex-1 min-w-0">
                       {/* Badges row */}
                       <div className="flex items-center flex-wrap gap-1.5 mb-2">
                         {a.category && (
-                          <span className={clsx('text-xs font-medium px-2 py-0.5 rounded-full border', getCategoryColor(a.category))}>
+                          <span className={clsx('text-[11px] font-medium px-2.5 py-0.5 rounded-full border', getCategoryColor(a.category))}>
                             {a.category.split(' / ')[0]}
                           </span>
                         )}
                         {a.critical && (
-                          <span className="text-xs px-2 py-0.5 rounded-full bg-danger/15 text-danger border border-danger/30 font-semibold tracking-wide">
+                          <span className="text-[11px] px-2.5 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200 dark:bg-rose-500/15 dark:text-rose-400 dark:border-rose-500/30 font-semibold tracking-wide">
                             CRITICAL
                           </span>
                         )}
                         {inWatchlist && (
-                          <span className="flex items-center gap-1 text-xs text-warning font-medium">
-                            <Star className="w-3 h-3 fill-warning" /> Watchlist
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-50 dark:bg-amber-500/15 border border-amber-200 dark:border-amber-500/30 text-[11px] text-amber-700 dark:text-amber-300 font-semibold">
+                            <Star className="w-3 h-3 fill-amber-500 text-amber-500" /> Watchlist
                           </span>
                         )}
                       </div>
                       {/* Company + code — clickable to Company Data */}
-                      <div className="flex items-center gap-2 mb-1 flex-wrap">
+                      <div className="flex items-center gap-2 mb-1.5 flex-wrap">
                         <button
                           onClick={() => {
                             const code = displayCode || a.bseCode || a.scriptCode
@@ -591,32 +675,34 @@ export default function AllAnnouncementsPage() {
                               navigate('/company-data', { state: { script: { bseCode: code, scripName: a.scriptName, symbol: a.nseSymbol || '' } } })
                             }
                           }}
-                          className="text-sm font-semibold text-textPrimary hover:text-primary transition text-left"
+                          className="text-sm sm:text-[15px] font-semibold text-slate-900 dark:text-zinc-100 hover:text-primary transition text-left"
                           title="View company data"
                         >
                           {a.scriptName}
                         </button>
                         {displayCode && (
-                          <code className="text-xs font-mono text-textMuted bg-background px-1.5 py-0.5 rounded border border-border">{displayCode}</code>
+                          <code className="text-[11px] font-mono text-slate-600 dark:text-zinc-300 bg-slate-100 dark:bg-[#09090B] px-1.5 py-0.5 rounded-md border border-slate-200 dark:border-zinc-800">
+                            {displayCode}
+                          </code>
                         )}
                         {a.nseSymbol && (
-                          <code className="text-xs font-mono text-textMuted opacity-70">{a.nseSymbol}</code>
+                          <code className="text-[11px] font-mono text-slate-500 dark:text-zinc-400">{a.nseSymbol}</code>
                         )}
                       </div>
                       {/* Subject */}
-                      <p className="text-sm text-textMuted leading-snug line-clamp-2 mb-2">{a.subject}</p>
+                      <p className="text-xs sm:text-sm text-slate-600 dark:text-zinc-400 leading-relaxed line-clamp-2 mb-2.5">{a.subject}</p>
                       {/* Footer + AI Analyze button */}
-                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <div className="flex items-center justify-between gap-2 flex-wrap pt-2.5 border-t border-slate-100 dark:border-zinc-800/80">
                         <div className="flex items-center gap-2 flex-wrap">
-                          <span className="text-xs text-textMuted tabular-nums" title={`Filed at exchange: ${a.datetimeIST || a.announcementDate}`}>
+                          <span className="text-xs font-mono text-slate-500 dark:text-zinc-400 tabular-nums" title={`Filed at exchange: ${a.datetimeIST || a.announcementDate}`}>
                             {a.datetimeIST || a.announcementDate}
                           </span>
                           {(a.storedTime || a.storedAtIST || a.savedAtIST) && (
-                            <span 
-                              className="inline-flex items-center gap-1 text-[11px] font-mono text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded-md border border-emerald-500/20"
+                            <span
+                              className="inline-flex items-center gap-1.5 text-[11px] font-mono text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-200 dark:text-emerald-400 dark:bg-emerald-500/10 dark:border-emerald-500/20"
                               title={`Captured & stored in database at: ${a.storedAtIST || a.savedAtIST}`}
                             >
-                              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
                               Stored: {a.storedTime || (a.storedAtIST ? a.storedAtIST.split(' ')[3] : '')}
                             </span>
                           )}
@@ -630,14 +716,24 @@ export default function AllAnnouncementsPage() {
                             onResult={(analysis, meta) => setCardAnalysis(a.id || a._id, { analysis, generatedAt: meta?.generatedAt, cached: meta?.cached })}
                           />
                           {a.pdfUrl && (
-                            <a href={a.pdfUrl} target="_blank" rel="noopener noreferrer"
-                              className="p-1.5 text-textMuted hover:text-primary transition rounded-lg hover:bg-primary/10" title="View PDF">
+                            <a
+                              href={a.pdfUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="p-1.5 text-slate-500 dark:text-zinc-400 hover:text-primary transition rounded-lg hover:bg-slate-100 dark:hover:bg-zinc-800"
+                              title="View PDF"
+                            >
                               <FileText className="w-3.5 h-3.5" />
                             </a>
                           )}
                           {a.sourceUrl && (
-                            <a href={a.sourceUrl} target="_blank" rel="noopener noreferrer"
-                              className="p-1.5 text-textMuted hover:text-primary transition rounded-lg hover:bg-primary/10" title="View on BSE">
+                            <a
+                              href={a.sourceUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="p-1.5 text-slate-500 dark:text-zinc-400 hover:text-primary transition rounded-lg hover:bg-slate-100 dark:hover:bg-zinc-800"
+                              title="View Exchange Filing"
+                            >
                               <ExternalLink className="w-3.5 h-3.5" />
                             </a>
                           )}
@@ -662,10 +758,12 @@ export default function AllAnnouncementsPage() {
 
               {hasMore && (
                 <div className="text-center pt-3">
-                  <button onClick={() => setPage((p) => p + 1)}
-                    className="px-8 py-2.5 border border-border text-sm text-textMuted hover:text-textPrimary hover:border-primary/40 rounded-xl transition">
+                  <button
+                    onClick={() => setPage((p) => p + 1)}
+                    className="px-8 py-2.5 border border-slate-200 dark:border-zinc-800 bg-white hover:bg-slate-50 dark:bg-[#121217] dark:hover:bg-zinc-800 text-sm font-medium text-slate-700 dark:text-zinc-200 hover:border-primary/40 rounded-xl transition shadow-sm"
+                  >
                     Load {Math.min(PAGE_SIZE, filtered.length - paginated.length)} more
-                    <span className="ml-1 opacity-60">({(filtered.length - paginated.length).toLocaleString()} remaining)</span>
+                    <span className="ml-1.5 font-mono text-xs text-slate-400 dark:text-zinc-500">({(filtered.length - paginated.length).toLocaleString()} remaining)</span>
                   </button>
                 </div>
               )}
@@ -676,19 +774,24 @@ export default function AllAnnouncementsPage() {
 
       {/* ── Empty initial state ── */}
       {!result && !loading && (
-        <div className="flex flex-col items-center justify-center py-24 text-center">
-          <div className="w-20 h-20 glass-panel rounded-3xl flex items-center justify-center mb-6 shadow-2xl">
-            <Bell className="w-10 h-10 text-primary" />
+        <div className="bg-white dark:bg-[#121217] border border-slate-200 dark:border-zinc-800 rounded-2xl flex flex-col items-center justify-center py-20 px-4 text-center shadow-sm">
+          <div className="w-16 h-16 bg-slate-50 dark:bg-[#09090B] border border-slate-200 dark:border-zinc-800 rounded-2xl flex items-center justify-center mb-5">
+            <Bell className="w-8 h-8 text-primary" />
           </div>
-          <p className="text-textPrimary font-bold mb-2 text-xl tracking-tight">Ready to browse announcements</p>
-          <p className="text-sm text-textMuted max-w-sm">
-            Pick a date range above and click <strong className="text-textPrimary">Fetch Announcements</strong>.
+          <p className="text-slate-900 dark:text-zinc-100 font-display font-bold mb-1.5 text-lg sm:text-xl tracking-tight">
+            Ready to browse market announcements
+          </p>
+          <p className="text-xs sm:text-sm text-slate-500 dark:text-zinc-400 max-w-sm">
+            Pick a date range above and click <strong className="text-slate-800 dark:text-zinc-200">Fetch Announcements</strong>.
             Large ranges (7+ days) may take 30–60 seconds.
           </p>
-          <div className="flex flex-wrap justify-center gap-3 mt-6">
+          <div className="flex flex-wrap justify-center gap-2 mt-6">
             {QUICK_RANGES.map((r) => (
-              <button key={r.label} onClick={() => applyQuickRange(r)}
-                className="text-xs px-4 py-2 border border-slate-200 dark:border-white/10 text-textMuted hover:border-primary/40 hover:text-textPrimary rounded-xl transition bg-slate-100 hover:bg-slate-200 dark:bg-black/20 dark:hover:bg-primary/10 font-semibold shadow-sm">
+              <button
+                key={r.label}
+                onClick={() => applyQuickRange(r)}
+                className="text-xs px-4 py-2 border border-slate-200 dark:border-zinc-800 text-slate-600 dark:text-zinc-300 hover:border-primary/40 hover:text-primary rounded-xl transition bg-slate-50 hover:bg-slate-100 dark:bg-[#09090B] dark:hover:bg-zinc-800 font-semibold"
+              >
                 {r.label}
               </button>
             ))}
