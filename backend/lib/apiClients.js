@@ -11,17 +11,17 @@ const axios = require('axios');
 const zlib = require('zlib');
 
 const _bseHeaders = {
-  'User-Agent':      'Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Mobile/15E148 Safari/604.1',
-  'Accept':          'application/json, text/plain, */*',
-  'Accept-Language': 'en-US,en;q=0.9,en-IN;q=0.8',
-  'Referer':         `${BSE_BASE_URL}/`,
-  'Origin':          BSE_BASE_URL,
-  'Sec-Fetch-Dest':  'empty',
-  'Sec-Fetch-Mode':  'cors',
-  'Sec-Fetch-Site':  'same-site',
-  'sec-ch-ua':       '"Microsoft Edge";v="153", "Not_A Brand";v="8", "Chromium";v="153"',
-  'sec-ch-ua-mobile': '?1',
-  'sec-ch-ua-platform': '"iOS"',
+  'User-Agent':         'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+  'Accept':             'application/json, text/plain, */*',
+  'Accept-Language':    'en-US,en;q=0.9,en-IN;q=0.8',
+  'Referer':            `${BSE_BASE_URL}/`,
+  'Origin':             BSE_BASE_URL,
+  'Sec-Fetch-Dest':     'empty',
+  'Sec-Fetch-Mode':     'cors',
+  'Sec-Fetch-Site':     'same-site',
+  'sec-ch-ua':          '"Google Chrome";v="131", "Chromium";v="131", "Not_A Brand";v="24"',
+  'sec-ch-ua-mobile':   '?0',
+  'sec-ch-ua-platform': '"Windows"',
 };
 
 let _bseCookieStr = '';
@@ -31,11 +31,16 @@ async function _refreshBseCookies() {
   try {
     const resp = await axios.get(BSE_BASE_URL, {
       headers: {
-        'User-Agent':      _bseHeaders['User-Agent'],
-        'Accept':          'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-        'Accept-Language': 'en-US,en;q=0.9',
+        'User-Agent':                _bseHeaders['User-Agent'],
+        'Accept':                    'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+        'Accept-Language':           'en-US,en;q=0.9',
+        'Sec-Fetch-Dest':            'document',
+        'Sec-Fetch-Mode':            'navigate',
+        'Sec-Fetch-Site':            'none',
+        'Upgrade-Insecure-Requests': '1',
       },
       timeout: 15000,
+      validateStatus: () => true,
       insecureHTTPParser: true,
     });
     const raw = resp.headers['set-cookie'] || [];
@@ -49,23 +54,50 @@ async function _refreshBseCookies() {
   }
 }
 
-async function getBseCookies() {
-  if (_bseCookieStr && Date.now() < _bseCookieExpiry) return _bseCookieStr;
+async function getBseCookies(forceRefresh = false) {
+  if (!forceRefresh && _bseCookieStr && Date.now() < _bseCookieExpiry) return _bseCookieStr;
   return _refreshBseCookies();
 }
 
 async function bseGet(url, params = {}, timeoutMs = 12000, extraHeaders = {}) {
   // If a path is passed instead of full URL, prepend base
   if (url.startsWith('/')) url = `${BSE_API_BASE}${url}`;
-  
-  const headers = { ..._bseHeaders, ...extraHeaders };
-  const resp = await axios.get(url, {
-    params,
-    headers,
-    timeout: timeoutMs,
-    insecureHTTPParser: true,
-  });
-  return resp.data;
+
+  let cookieHeader = extraHeaders.Cookie;
+  if (!cookieHeader) {
+    const cookies = await getBseCookies().catch(() => '');
+    if (cookies) cookieHeader = cookies;
+  }
+
+  const headers = {
+    ..._bseHeaders,
+    ...extraHeaders,
+    ...(cookieHeader ? { Cookie: cookieHeader } : {}),
+  };
+
+  try {
+    const resp = await axios.get(url, {
+      params,
+      headers,
+      timeout: timeoutMs,
+      insecureHTTPParser: true,
+    });
+    return resp.data;
+  } catch (err) {
+    if (err.response?.status === 403 || err.response?.status === 401) {
+      const freshCookies = await _refreshBseCookies().catch(() => '');
+      if (freshCookies && freshCookies !== cookieHeader) {
+        const retryResp = await axios.get(url, {
+          params,
+          headers: { ..._bseHeaders, ...extraHeaders, Cookie: freshCookies },
+          timeout: timeoutMs,
+          insecureHTTPParser: true,
+        });
+        return retryResp.data;
+      }
+    }
+    throw err;
+  }
 }
 
 // ── Yahoo Finance helpers ─────────────────────────────────────────────────────

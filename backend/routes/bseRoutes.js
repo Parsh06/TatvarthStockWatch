@@ -1228,49 +1228,6 @@ router.get('/companynews', async (req, res) => {
 });
 
 
-// ── OPEN: BSE Forthcoming Financial Results Calendar ─────────────────────────
-router.get('/results-calendar', async (req, res) => {
-  const { fromdate, todate, scripcode = '' } = req.query;
-  
-  const toYYYYMMDD = (dStr) => {
-    if (!dStr) return '';
-    const clean = dStr.trim();
-    if (/^\d{8}$/.test(clean)) return clean;
-    const parts = clean.split(/[-/]/);
-    if (parts.length === 3) {
-      if (parts[0].length === 4) return `${parts[0]}${parts[1].padStart(2, '0')}${parts[2].padStart(2, '0')}`;
-      return `${parts[2]}${parts[1].padStart(2, '0')}${parts[0].padStart(2, '0')}`;
-    }
-    return clean.replace(/[^0-9]/g, '');
-  };
-
-  const params = {};
-  if (fromdate || todate) {
-    params.fromdate = toYYYYMMDD(fromdate);
-    params.todate = toYYYYMMDD(todate);
-    params.scripcode = scripcode;
-  } else if (scripcode) {
-    params.scripcode = scripcode;
-  }
-
-  try {
-    const raw = await bseGet('/Corpforthresults/w', params, 15000);
-    const rows = Array.isArray(raw) ? raw : (raw?.Table || raw?.data || []);
-    const normalized = rows.map((r) => ({
-      scripCode: String(r.scrip_Code || r.scrip_code || r.ScripCode || ''),
-      shortName: (r.short_name || r.Short_Name || r.SHORT_NAME || r.scripname || '').trim(),
-      longName: (r.Long_Name || r.long_name || r.LongName || r.company_name || r.short_name || '').trim(),
-      meetingDate: (r.meeting_date || r.Meeting_Date || r.MEETING_DATE || '').trim(),
-      url: r.URL || (r.scrip_Code ? `https://www.bseindia.com/stock-share-price/${r.scrip_Code}/` : '')
-    })).filter(r => r.shortName || r.longName || r.scripCode);
-
-    res.json({ results: normalized, total: normalized.length });
-  } catch (e) {
-    console.error('[BSE ResultsCalendar]', e.message);
-    res.status(500).json({ error: e.message, results: [], total: 0 });
-  }
-});
-
 router.get('/agm-updates', verifyToken, async (req, res) => {
   const { fromDT, ToDt } = req.query;
   
@@ -1948,31 +1905,123 @@ router.get('/announcements/proxy', async (req, res) => {
   }
 });
 
-// ── OPEN: BSE Forthcoming Results Calendar ─────────────────────────────────────
+// ── OPEN: BSE Forthcoming Results Calendar (Multi-Tier Cloud-Resilient) ────────
 const _resultsCache = new Map();
 const RESULTS_TTL = 15 * 60 * 1000; // 15 min
 
+function _toYYYYMMDD(dStr) {
+  if (!dStr) return '';
+  const clean = String(dStr).trim();
+  if (/^\d{8}$/.test(clean)) return clean;
+  const parts = clean.split(/[-/]/);
+  if (parts.length === 3) {
+    if (parts[0].length === 4) return `${parts[0]}${parts[1].padStart(2, '0')}${parts[2].padStart(2, '0')}`;
+    return `${parts[2]}${parts[1].padStart(2, '0')}${parts[0].padStart(2, '0')}`;
+  }
+  return clean.replace(/[^0-9]/g, '');
+}
+
+function _yyyymmddToDDMMYYYY(ymd) {
+  if (!ymd || ymd.length !== 8) return '';
+  return `${ymd.slice(6, 8)}/${ymd.slice(4, 6)}/${ymd.slice(0, 4)}`;
+}
+
+async function fetchResultMeetingsFallback({ fromdate, todate, scripcode }) {
+  const istNow = new Date(Date.now() + 5.5 * 3600000);
+  const istEnd = new Date(istNow.getTime() + 45 * 86400000);
+  const fmtDD = (d) => `${String(d.getUTCDate()).padStart(2, '0')}/${String(d.getUTCMonth() + 1).padStart(2, '0')}/${d.getUTCFullYear()}`;
+
+  const fromYmd = _toYYYYMMDD(fromdate);
+  const toYmd = _toYYYYMMDD(todate);
+  const fromDT = _yyyymmddToDDMMYYYY(fromYmd) || fmtDD(istNow);
+  const toDT = _yyyymmddToDDMMYYYY(toYmd) || fmtDD(istEnd);
+
+  const cookies = await getBseCookies().catch(() => '');
+  const sessionHdr = cookies ? { Cookie: cookies } : {};
+
+  let rows = [];
+  try {
+    const bm = await bseGet('/Corp_Fetch_BoardMeeting_With_Filter_ng/w', {
+      SCRIPCODE: scripcode ? String(scripcode).trim() : '',
+      fromDT,
+      ToDt: toDT,
+      purposeCode: '',
+      IsCanRev: '0',
+      FLAGDUR: '0',
+      ISUBGROUP_CODE: ' ',
+      LnFlag: 'en',
+    }, 15000, sessionHdr);
+    rows = Array.isArray(bm?.Corp_fetch_BoardMeeting_Table1) ? bm.Corp_fetch_BoardMeeting_Table1 : [];
+  } catch (e) {
+    console.warn('[BSE ResultsCalendar Fallback BM]', e.message);
+  }
+
+  if (rows.length === 0) {
+    rows = await scrapeBseBoardMeetingsAspx().catch(() => []);
+  }
+
+  const RESULT_RE = /result|financial|audit|quarter|half.?year|annual\s*account/i;
+  const seen = new Set();
+  const out = [];
+
+  for (const r of rows) {
+    const purpose = (r.PURPOSE_NAME || '').trim();
+    if (purpose && !RESULT_RE.test(purpose)) continue;
+
+    const code = String(r.scrip_code || r.SCRIP_CODE || '').trim();
+    if (scripcode && code !== String(scripcode).trim()) continue;
+
+    const shortName = (r.SHORT_NAME || r.Short_name || '').trim();
+    const companyName = (r.Long_Name || r.LongName || shortName).trim();
+    const meetingDate = (r.MEETING_DATE || r.MEETING_BOARD_DATE || '').trim();
+    const key = `${code}|${meetingDate}`;
+    if (!code && !companyName) continue;
+    if (seen.has(key)) continue;
+    seen.add(key);
+
+    out.push({
+      scripCode: code,
+      shortName,
+      companyName,
+      longName: companyName,
+      meetingDate,
+      purpose: purpose || 'Financial Results',
+      industryName: (r.Industry_name || '').trim(),
+      url: r.URL || (code ? `https://www.bseindia.com/stock-share-price/-/-/${code}/` : ''),
+    });
+  }
+
+  return out;
+}
+
 router.get('/results-calendar', async (req, res) => {
   const { fromdate, todate, scripcode, refresh } = req.query;
-  const cacheKey = `${fromdate || ''}_${todate || ''}_${scripcode || ''}`;
-  
+  const cleanFrom = _toYYYYMMDD(fromdate);
+  const cleanTo = _toYYYYMMDD(todate);
+  const cacheKey = `${cleanFrom || ''}_${cleanTo || ''}_${scripcode || ''}`;
+
   if (refresh !== 'true') {
     const cached = _resultsCache.get(cacheKey);
     if (cached && Date.now() < cached.exp) {
-      return res.json({ success: true, total: cached.data.length, data: cached.data, cached: true });
+      return res.json({ success: true, total: cached.data.length, results: cached.data, data: cached.data, cached: true, source: cached.source });
     }
   }
 
+  let normalized = [];
+  let sourceUsed = 'bse_corpforthresults';
+
   try {
+    const cookies = await getBseCookies().catch(() => '');
+    const sessionHdr = cookies ? { Cookie: cookies } : {};
     let raw;
-    if (fromdate || todate || scripcode) {
+    if (cleanFrom || cleanTo || scripcode) {
       raw = await bseGet('/Corpforthresults/w', {
-        fromdate: fromdate ? String(fromdate).replace(/-/g, '') : '',
+        fromdate: cleanFrom || '',
         scripcode: scripcode || '',
-        todate: todate ? String(todate).replace(/-/g, '') : '',
-      });
+        todate: cleanTo || '',
+      }, 15000, sessionHdr);
     } else {
-      raw = await bseGet('/Corpforthresults/w');
+      raw = await bseGet('/Corpforthresults/w', {}, 15000, sessionHdr);
     }
 
     if (typeof raw === 'string') {
@@ -1980,75 +2029,284 @@ router.get('/results-calendar', async (req, res) => {
     }
 
     const list = Array.isArray(raw) ? raw : (raw?.Table || raw?.data || raw?.results || []);
-    const normalized = list.map(item => {
-      const scripCode = String(item.scrip_Code || item.scripCode || item.SCRIP_CODE || '').trim();
+    normalized = list.map(item => {
+      const code = String(item.scrip_Code || item.scripCode || item.SCRIP_CODE || '').trim();
       const shortName = (item.short_name || item.shortName || item.SHORT_NAME || '').trim();
       const companyName = (item.Long_Name || item.longName || item.LONG_NAME || item.companyName || item.short_name || item.shortName || '').trim();
       const meetingDate = (item.meeting_date || item.meetingDate || item.MEETING_DATE || '').trim();
-      const url = item.URL || item.url || (scripCode ? `https://www.bseindia.com/stock-share-price/-/-/${scripCode}/` : '');
+      const url = item.URL || item.url || (code ? `https://www.bseindia.com/stock-share-price/-/-/${code}/` : '');
       return {
-        scripCode,
+        scripCode: code,
         shortName,
         companyName,
         longName: companyName,
         meetingDate,
-        url
+        purpose: item.purpose || 'Financial Results',
+        url,
       };
     }).filter(i => i.scripCode || i.companyName);
+  } catch (primaryErr) {
+    console.warn('[BSE Results Calendar primary warning]', primaryErr.message);
+  }
 
-    _resultsCache.set(cacheKey, { data: normalized, exp: Date.now() + RESULTS_TTL });
+  // Tier 2 Fallback: Board Meetings Result Calendar (Cloud-IP Akamai resilient)
+  if (normalized.length === 0) {
+    try {
+      const bmFallback = await fetchResultMeetingsFallback({ fromdate: cleanFrom, todate: cleanTo, scripcode });
+      if (bmFallback.length > 0) {
+        normalized = bmFallback;
+        sourceUsed = 'bse_board_meetings_results';
+      }
+    } catch (fbErr) {
+      console.warn('[BSE Results Calendar fallback warning]', fbErr.message);
+    }
+  }
 
-    res.json({
+  if (normalized.length > 0) {
+    _resultsCache.set(cacheKey, { data: normalized, exp: Date.now() + RESULTS_TTL, source: sourceUsed });
+
+    if (!cleanFrom && !cleanTo && !scripcode) {
+      Promise.resolve().then(async () => {
+        try {
+          const { getDb } = require('../lib/mongoClient');
+          const db = await getDb();
+          await db.collection('bse_movers_snapshots').updateOne(
+            { _id: 'results_calendar_latest' },
+            { $set: { data: normalized, source: sourceUsed, updatedAt: new Date() } },
+            { upsert: true }
+          );
+        } catch {}
+      });
+    }
+
+    return res.json({
       success: true,
       fromdate: fromdate || null,
       todate: todate || null,
       scripcode: scripcode || null,
+      source: sourceUsed,
       total: normalized.length,
       results: normalized,
-      data: normalized
+      data: normalized,
     });
-  } catch (err) {
-    console.error('[BSE Results Calendar error]', err.message);
-    const fallback = _resultsCache.get(cacheKey);
-    if (fallback) {
-      return res.json({ success: true, total: fallback.data.length, results: fallback.data, data: fallback.data, cached: true, fallback: true });
-    }
-    res.status(500).json({ success: false, error: err.message, data: [], results: [], total: 0 });
   }
+
+  // Tier 3 Fallback: Stale in-memory or MongoDB snapshot
+  const stale = _resultsCache.get(cacheKey);
+  if (stale && stale.data?.length) {
+    return res.json({ success: true, total: stale.data.length, results: stale.data, data: stale.data, cached: true, fallback: true });
+  }
+
+  if (!cleanFrom && !cleanTo && !scripcode) {
+    try {
+      const { getDb } = require('../lib/mongoClient');
+      const db = await getDb();
+      const doc = await db.collection('bse_movers_snapshots').findOne({ _id: 'results_calendar_latest' });
+      if (doc?.data?.length) {
+        return res.json({ success: true, total: doc.data.length, results: doc.data, data: doc.data, cached: true, fallback: true, source: 'mongodb_snapshot' });
+      }
+    } catch {}
+  }
+
+  // Graceful empty array when genuinely 0 forthcoming results in range (never crash with 403/500)
+  return res.json({
+    success: true,
+    fromdate: fromdate || null,
+    todate: todate || null,
+    scripcode: scripcode || null,
+    total: 0,
+    results: [],
+    data: [],
+    source: sourceUsed,
+  });
 });
 
-// ── OPEN: BSE Declared Financial Results ────────────────────────────────────────
+// ── OPEN: BSE Declared Financial Results (Multi-Tier Cloud-Resilient) ───────────
 const _financialResultsCache = new Map();
 const FIN_RESULTS_TTL = 10 * 60 * 1000; // 10 min
 
+function _extractResultQuarter(text = '') {
+  const s = String(text || '');
+  const qtrMatch = s.match(/\b(Q[1-4]|H[1-2]|First Quarter|Second Quarter|Third Quarter|Fourth Quarter|Half Year|Annual)\b/i);
+  const fyMatch = s.match(/FY\s*20?(\d{2})(?:-(\d{2}))?/i);
+  const dtMatch = s.match(/(?:ended|ending)\s+(?:on\s+)?(\d{1,2}[./-]\d{1,2}[./-]20\d{2}|(?:March|June|September|December|Mar|Jun|Sep|Dec)[a-z]*\s+\d{1,2},?\s+20\d{2}|\d{1,2}(?:st|nd|rd|th)?\s+(?:March|June|September|December|Mar|Jun|Sep|Dec)[a-z]*,?\s+20\d{2})/i);
+
+  if (qtrMatch && fyMatch) return `${qtrMatch[1].toUpperCase()} FY${fyMatch[2] || fyMatch[1]}`;
+  if (dtMatch) {
+    const d = dtMatch[1].toLowerCase();
+    if (d.includes('sep') || d.includes('.09.') || d.includes('/09/')) return s.toLowerCase().includes('half') ? 'H1 Result' : 'Q2 Result';
+    if (d.includes('jun') || d.includes('.06.') || d.includes('/06/')) return 'Q1 Result';
+    if (d.includes('dec') || d.includes('.12.') || d.includes('/12/')) return 'Q3 Result';
+    if (d.includes('mar') || d.includes('.03.') || d.includes('/03/')) return 'Q4 / Annual';
+  }
+  if (/half\s*year/i.test(s)) return 'Half Year';
+  if (/annual|year\s*ended/i.test(s)) return 'Annual Result';
+  return 'Financial Result';
+}
+
+async function fetchDeclaredResultsFromBseAnnouncements(scripCodeFilter = '') {
+  const istNow = new Date(Date.now() + 5.5 * 3600000);
+  const istPrev = new Date(istNow.getTime() - 14 * 86400000);
+  const fmtYmd = (d) => d.toISOString().slice(0, 10).replace(/-/g, '');
+  const strPrevDate = fmtYmd(istPrev);
+  const strToDate = fmtYmd(istNow);
+
+  const cookies = await getBseCookies().catch(() => '');
+  const pages = [1, 2];
+  const allRows = [];
+
+  for (const pageno of pages) {
+    try {
+      const data = await bseGet('/AnnSubCategoryGetData/w', {
+        pageno,
+        strCat: 'Result',
+        strPrevDate,
+        strToDate,
+        strSearch: 'P',
+        strType: 'C',
+        subcategory: '-1',
+        ...(scripCodeFilter ? { strScrip: String(scripCodeFilter).trim() } : {}),
+      }, 15000, cookies ? { Cookie: cookies } : {});
+      const table = Array.isArray(data?.Table) ? data.Table : [];
+      allRows.push(...table);
+      if (table.length < 40) break;
+    } catch (e) {
+      console.warn(`[BSE Declared Results Ann p${pageno}]`, e.message);
+      break;
+    }
+  }
+
+  return allRows.map(r => {
+    const code = String(r.SCRIP_CD || '').trim();
+    const companyName = (r.SLONGNAME || '').trim();
+    const headline = `${r.NEWSSUB || ''} ${r.HEADLINE || ''}`.trim();
+    const isUnaudited = /un-?audited|limited\s*review/i.test(headline);
+    const isAudited = !isUnaudited && /\baudited\b/i.test(headline);
+    const isConsolidated = /\bconsolidated\b/i.test(headline);
+    const attachmentUrl = r.ATTACHMENTNAME
+      ? `https://www.bseindia.com/xml-data/corpfiling/AttachLive/${r.ATTACHMENTNAME}`
+      : '';
+    const dtIso = r.DT_TM || r.NEWS_DT || '';
+    let dtFormatted = dtIso;
+    if (dtIso && /^\d{4}-\d{2}-\d{2}T/.test(dtIso)) {
+      const d = new Date(dtIso.endsWith('Z') ? dtIso : `${dtIso}+05:30`);
+      if (!isNaN(d.getTime())) {
+        dtFormatted = d.toLocaleString('en-IN', {
+          timeZone: 'Asia/Kolkata',
+          day: '2-digit',
+          month: 'short',
+          year: 'numeric',
+          hour: '2-digit',
+          minute: '2-digit',
+          hour12: true,
+        });
+      }
+    }
+
+    return {
+      scripCode: code,
+      companyName,
+      shortName: '',
+      quarterCode: _extractResultQuarter(headline),
+      audited: isAudited ? 'Audited' : 'Unaudited',
+      dtTm: dtFormatted,
+      createDate: dtIso,
+      industryName: 'Equities',
+      natureOfReport: isConsolidated ? 'Consolidated' : 'Standalone',
+      xmlName: '',
+      consolXmlName: '',
+      resultPageUrl: attachmentUrl,
+      url: r.NSURL || (code ? `https://www.bseindia.com/stock-share-price/-/-/${code}/` : ''),
+      headline: (r.HEADLINE || r.NEWSSUB || '').trim(),
+    };
+  }).filter(i => i.scripCode || i.companyName);
+}
+
+async function scrapeBseCompResultsAspx() {
+  try {
+    const resp = await axios.get('https://beta.bseindia.com/corporates/comp_results.aspx', {
+      headers: {
+        'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+      },
+      timeout: 10000,
+      insecureHTTPParser: true,
+      validateStatus: (s) => s >= 200 && s < 400,
+    });
+    const $ = cheerio.load(String(resp.data || ''));
+    const rows = [];
+    $('#ContentPlaceHolder1_gvData tr').slice(1).each((_, el) => {
+      const tds = $(el).find('td');
+      if (tds.length >= 5) {
+        const code = $(tds[0]).text().trim();
+        const companyName = $(tds[1]).text().trim();
+        const href = $(tds[1]).find('a').attr('href') || '';
+        const quarterCode = $(tds[2]).text().trim();
+        const audited = $(tds[3]).text().trim() || 'Unaudited';
+        const dtTm = $(tds[4]).text().trim();
+        if (code || companyName) {
+          rows.push({
+            scripCode: code,
+            companyName,
+            shortName: '',
+            quarterCode,
+            audited,
+            dtTm,
+            createDate: dtTm,
+            industryName: 'Equities',
+            natureOfReport: 'Standalone',
+            xmlName: '',
+            consolXmlName: '',
+            resultPageUrl: href ? (href.startsWith('http') ? href : `https://www.bseindia.com/corporates/${href}`) : '',
+            url: code ? `https://www.bseindia.com/stock-share-price/-/-/${code}/` : '',
+          });
+        }
+      }
+    });
+    return rows;
+  } catch {
+    return [];
+  }
+}
+
 router.get('/financial-results', async (req, res) => {
-  const { scripCode, flagDur, hfq, subGroupCode, segment, refresh } = req.query;
-  const cacheKey = `${scripCode || ''}_${flagDur || '1'}_${hfq || ''}_${subGroupCode || ''}_${segment || 'C'}`;
+  const scripCode = req.query.scripCode || req.query.scripcode || '';
+  const flagDur = req.query.flagDur || req.query.FlagDur || '1';
+  const hfq = req.query.hfq || req.query.HFQ || '';
+  const subGroupCode = req.query.subGroupCode || req.query.ISUBGROUP_CODE || '';
+  const segment = req.query.segment || 'C';
+  const refresh = req.query.refresh;
+
+  const cacheKey = `${scripCode}_${flagDur}_${hfq}_${subGroupCode}_${segment}`;
 
   if (refresh !== 'true') {
     const cached = _financialResultsCache.get(cacheKey);
     if (cached && Date.now() < cached.exp) {
-      return res.json({ success: true, total: cached.data.length, results: cached.data, data: cached.data, cached: true });
+      return res.json({ success: true, total: cached.data.length, results: cached.data, data: cached.data, cached: true, source: cached.source });
     }
   }
 
+  let normalized = [];
+  let sourceUsed = 'bse_corp_financeresult';
+
   try {
+    const cookies = await getBseCookies().catch(() => '');
+    const sessionHdr = cookies ? { Cookie: cookies } : {};
     const raw = await bseGet('/Corp_FinanceResult_ng_new/w', {
-      SCRIP_CD: scripCode || '',
-      FlagDur: flagDur || '1',
-      HFQ: hfq || '',
-      ISUBGROUP_CODE: subGroupCode || '',
-      segment: segment || 'C',
-    });
+      SCRIP_CD: scripCode,
+      FlagDur: flagDur,
+      HFQ: hfq,
+      ISUBGROUP_CODE: subGroupCode,
+      segment,
+    }, 15000, sessionHdr);
 
     const list = Array.isArray(raw?.Table) ? raw.Table : (Array.isArray(raw) ? raw : (raw?.data || []));
 
-    const normalized = list.map(item => {
-      const scripCode = String(item.Scrip_cd || item.scripCode || item.SCRIP_CODE || '').trim();
+    normalized = list.map(item => {
+      const code = String(item.Scrip_cd || item.scripCode || item.SCRIP_CODE || '').trim();
       const companyName = (item.company_name || item.scrip_name || '').trim();
       const shortName = (item.scrip_name || item.short_name || '').trim();
       const quarterCode = (item.quarter_code || item.quarterCode || '').trim();
-      const audited = (item.audited || '').trim();
+      const audited = (item.audited || 'Unaudited').trim();
       const dtTm = (item.DT_TM || '').trim();
       const createDate = item.Fld_CreateDate || '';
       const industryName = (item.Industry_name || '').trim();
@@ -2056,10 +2314,10 @@ router.get('/financial-results', async (req, res) => {
       const xmlName = item.XMLName || '';
       const consolXmlName = item.Consol_XMLName || '';
       const resultPageUrl = item.Resultpageurl || '';
-      const url = item.URL || (scripCode ? `https://www.bseindia.com/stock-share-price/-/-/${scripCode}/` : '');
+      const url = item.URL || (code ? `https://www.bseindia.com/stock-share-price/-/-/${code}/` : '');
 
       return {
-        scripCode,
+        scripCode: code,
         companyName,
         shortName,
         quarterCode,
@@ -2071,26 +2329,88 @@ router.get('/financial-results', async (req, res) => {
         xmlName,
         consolXmlName,
         resultPageUrl,
-        url
+        url,
       };
     }).filter(i => i.scripCode || i.companyName);
+  } catch (primaryErr) {
+    console.warn('[BSE Financial Results primary warning]', primaryErr.message);
+  }
 
-    _financialResultsCache.set(cacheKey, { data: normalized, exp: Date.now() + FIN_RESULTS_TTL });
+  // Tier 2 Fallback: Cloud-IP resilient Result Announcements + comp_results.aspx
+  if (normalized.length === 0) {
+    try {
+      const [annRows, aspxRows] = await Promise.all([
+        fetchDeclaredResultsFromBseAnnouncements(scripCode),
+        !scripCode ? scrapeBseCompResultsAspx() : Promise.resolve([]),
+      ]);
 
-    res.json({
+      const mergedMap = new Map();
+      for (const r of aspxRows) {
+        mergedMap.set(`${r.scripCode}|${r.quarterCode}`, r);
+      }
+      for (const r of annRows) {
+        const k = `${r.scripCode}|${r.quarterCode}`;
+        if (!mergedMap.has(k)) mergedMap.set(k, r);
+      }
+      normalized = Array.from(mergedMap.values());
+      if (normalized.length > 0) {
+        sourceUsed = aspxRows.length > 0 ? 'bse_aspx_and_announcements' : 'bse_result_announcements';
+      }
+    } catch (fbErr) {
+      console.warn('[BSE Financial Results fallback warning]', fbErr.message);
+    }
+  }
+
+  if (normalized.length > 0) {
+    _financialResultsCache.set(cacheKey, { data: normalized, exp: Date.now() + FIN_RESULTS_TTL, source: sourceUsed });
+
+    if (!scripCode) {
+      Promise.resolve().then(async () => {
+        try {
+          const { getDb } = require('../lib/mongoClient');
+          const db = await getDb();
+          await db.collection('bse_movers_snapshots').updateOne(
+            { _id: 'financial_results_latest' },
+            { $set: { data: normalized, source: sourceUsed, updatedAt: new Date() } },
+            { upsert: true }
+          );
+        } catch {}
+      });
+    }
+
+    return res.json({
       success: true,
+      source: sourceUsed,
       total: normalized.length,
       results: normalized,
-      data: normalized
+      data: normalized,
     });
-  } catch (err) {
-    console.error('[BSE Financial Results error]', err.message);
-    const fallback = _financialResultsCache.get(cacheKey);
-    if (fallback) {
-      return res.json({ success: true, total: fallback.data.length, results: fallback.data, data: fallback.data, cached: true, fallback: true });
-    }
-    res.status(500).json({ success: false, error: err.message, results: [], data: [], total: 0 });
   }
+
+  // Tier 3 Fallback: Stale cache or MongoDB snapshot
+  const stale = _financialResultsCache.get(cacheKey);
+  if (stale && stale.data?.length) {
+    return res.json({ success: true, total: stale.data.length, results: stale.data, data: stale.data, cached: true, fallback: true });
+  }
+
+  if (!scripCode) {
+    try {
+      const { getDb } = require('../lib/mongoClient');
+      const db = await getDb();
+      const doc = await db.collection('bse_movers_snapshots').findOne({ _id: 'financial_results_latest' });
+      if (doc?.data?.length) {
+        return res.json({ success: true, total: doc.data.length, results: doc.data, data: doc.data, cached: true, fallback: true, source: 'mongodb_snapshot' });
+      }
+    } catch {}
+  }
+
+  return res.json({
+    success: true,
+    total: 0,
+    results: [],
+    data: [],
+    source: sourceUsed,
+  });
 });
 
   return router;

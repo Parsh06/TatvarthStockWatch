@@ -239,7 +239,7 @@ export default function ResultCalendarPage() {
     })
     setDeclaredError(null)
     try {
-      let url = '/api/bse/financial-results?segment=C&FlagDur=1'
+      let url = '/api/bse/financial-results?segment=C&flagDur=1'
       if (isRefresh) url += '&refresh=true'
 
       const res = await apiClient(url)
@@ -956,6 +956,17 @@ export default function ResultCalendarPage() {
 
                             <td className="px-4 py-3.5 text-right">
                               <div className="flex items-center justify-end gap-1.5">
+                                {item.resultPageUrl && (
+                                  <a
+                                    href={item.resultPageUrl}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className="p-1.5 rounded-lg text-textMuted hover:text-emerald-400 hover:bg-emerald-500/10 transition-colors"
+                                    title="Open Result PDF / Report"
+                                  >
+                                    <FileText className="w-4 h-4" />
+                                  </a>
+                                )}
                                 <Link
                                   to={`/company-data?code=${item.scripCode}`}
                                   className="p-1.5 rounded-lg text-textMuted hover:text-primary hover:bg-primary/10 transition-colors"
@@ -1073,9 +1084,11 @@ export default function ResultCalendarPage() {
                                 <span className="font-semibold text-textPrimary font-mono text-xs px-2 py-0.5 rounded bg-primary/10 border border-primary/20 text-primary">
                                   {formatQuarterCode(item.quarterCode)}
                                 </span>
-                                <span className="text-[11px] text-textMuted font-mono">
-                                  ({item.quarterCode})
-                                </span>
+                                {item.quarterCode && formatQuarterCode(item.quarterCode) !== item.quarterCode && (
+                                  <span className="text-[11px] text-textMuted font-mono">
+                                    ({item.quarterCode})
+                                  </span>
+                                )}
                               </div>
                             </td>
 
@@ -1106,6 +1119,17 @@ export default function ResultCalendarPage() {
 
                             <td className="px-4 py-3.5 text-right">
                               <div className="flex items-center justify-end gap-1.5">
+                                {item.resultPageUrl && (
+                                  <a
+                                    href={item.resultPageUrl}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className="p-1.5 rounded-lg text-textMuted hover:text-emerald-400 hover:bg-emerald-500/10 transition-colors"
+                                    title="Open Result PDF / Report"
+                                  >
+                                    <FileText className="w-4 h-4" />
+                                  </a>
+                                )}
                                 <Link
                                   to={`/company-data?code=${item.scripCode}`}
                                   className="p-1.5 rounded-lg text-textMuted hover:text-primary hover:bg-primary/10 transition-colors"
