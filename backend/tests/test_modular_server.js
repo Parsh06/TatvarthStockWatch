@@ -73,6 +73,10 @@ async function runModularServerTests() {
     const searchRes = await testEndpoint(server, port, '/api/search/scripts?q=TCS');
     assert('GET /api/search/scripts redirects to /api/bse/search', [302, 301].includes(searchRes.statusCode) && (searchRes.headers.location || '').includes('/api/bse/search'));
 
+    // 7. Bids category endpoint mounts cleanly behind verifyToken
+    const bidsNoAuth = await testEndpoint(server, port, '/api/market/bids/buyback');
+    assert('GET /api/market/bids/buyback routes through verifyToken middleware', bidsNoAuth.statusCode === 401);
+
     console.log(`\nModular server tests completed: ${passed} passed, ${failed} failed.`);
     server.close();
     process.exit(failed > 0 ? 1 : 0);

@@ -4,7 +4,8 @@ import {
   RefreshCw, Search, AlertCircle, Eye, X, Layers,
   TrendingUp, Calendar, CheckCircle2, ArrowUpDown, Filter, Building2,
   Clock, ShieldAlert, CheckCircle, Sparkles, ChevronRight, BarChart3,
-  Target, Scale, Check, AlertTriangle, Activity
+  Target, Scale, Check, AlertTriangle, Activity, Repeat, PlusCircle,
+  Award, Scissors, Landmark, Briefcase
 } from 'lucide-react';
 import clsx from 'clsx';
 import { apiClient } from '../../services/apiClient';
@@ -12,6 +13,72 @@ import { isIpoBiddingHoursIST, isPageVisible } from '../../utils/marketHours';
 
 import PageTransition from '../Common/PageTransition';
 import Loader, { Spinner } from '../Common/Loader';
+import BidsCategoryView from './BidsCategoryView';
+
+const BIDS_SECTIONS = [
+  {
+    id: 'ofs',
+    label: 'OFS',
+    title: 'Offer For Sale (OFS)',
+    subtitle: 'Track active, upcoming, and recently closed NSE + BSE Offer For Sale issues with cumulative bid books and indicative clearing prices.',
+    icon: Building2,
+    live: true,
+  },
+  {
+    id: 'buyback',
+    label: 'BuyBack',
+    title: 'Share Buybacks',
+    subtitle: 'Monitor tender-offer and open-market corporate buybacks, buyback price vs CMP spread, record dates, and entitlement ratios.',
+    icon: Repeat,
+    live: true,
+    metrics: ['Buyback Price & CMP Premium', 'Record Date & Tender Window', 'Issue Size & Acceptance Ratio', 'SEBI Route (Tender / Open Market)'],
+  },
+  {
+    id: 'rights-issue',
+    label: 'Rights Issue',
+    title: 'Rights Issues',
+    subtitle: 'Follow active and upcoming Rights Issues with issue price, Rights Entitlement (RE) ratios, RE trading windows, and record dates.',
+    icon: PlusCircle,
+    live: true,
+    metrics: ['Rights Ratio & Offer Price', 'RE Listing & Renunciation Window', 'Record Date & Closing Date', 'Issue Size & Discount to CMP'],
+  },
+  {
+    id: 'bonus-issues',
+    label: 'Bonus Issues',
+    title: 'Bonus Issues',
+    subtitle: 'Track declared and upcoming bonus share ratios, record dates, ex-bonus trading sessions, and allotment timelines.',
+    icon: Award,
+    live: true,
+    metrics: ['Bonus Ratio (e.g. 1:1, 2:1)', 'Ex-Bonus & Record Dates', 'Board Approval vs Shareholder Nod', 'Demat Credit Timeline'],
+  },
+  {
+    id: 'stock-splits',
+    label: 'Stock Splits',
+    title: 'Stock Splits',
+    subtitle: 'Track face-value sub-divisions across BSE and NSE equities, old vs new face value ratios, ex-split dates, and record dates.',
+    icon: Scissors,
+    live: true,
+    metrics: ['Face Value Change (e.g. ₹10 → ₹2)', 'Split Multiplier Ratio', 'Ex-Split & Record Dates', 'Post-Split Liquidity Factor'],
+  },
+  {
+    id: 'ncd-issues',
+    label: 'NCD Issues',
+    title: 'NCD Issues',
+    subtitle: 'Track Non-Convertible Debenture public tranches with coupon rates, effective yields, credit ratings, tenors, and closing dates.',
+    icon: Landmark,
+    live: true,
+    metrics: ['Coupon Rate & Effective Yield', 'Credit Rating (CRISIL / ICRA / CARE)', 'Base + Green Shoe Issue Size', 'Issue Open / Close Schedule'],
+  },
+  {
+    id: 'open-offers',
+    label: 'Open Offers',
+    title: 'Open Offers (SAST)',
+    subtitle: 'Track SEBI takeover open offers with acquirer identities, offer price, tendering open/close dates, and public shareholding size.',
+    icon: Briefcase,
+    live: true,
+    metrics: ['Acquirer & Target Company', 'Offer Price vs CMP Spread', 'Tendering Period Dates', 'Shares Sought & Registrar'],
+  },
+];
 
 const EMPTY_VALUE_SET = new Set(['', 'N/A', '-', '—', '--']);
 
@@ -113,6 +180,8 @@ function CategoryBadge({ category }) {
 }
 
 export default function OFSPage() {
+  const [activeSection, setActiveSection] = useState('ofs');
+  const [catRefreshCount, setCatRefreshCount] = useState(0);
   const [ofsList, setOfsList] = useState([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
@@ -122,6 +191,12 @@ export default function OFSPage() {
   const [nowTime, setNowTime] = useState(Date.now());
   const [consecutiveFailures, setConsecutiveFailures] = useState(0);
   const [isStaleData, setIsStaleData] = useState(false);
+
+  const activeSectionMeta = useMemo(
+    () => BIDS_SECTIONS.find((s) => s.id === activeSection) || BIDS_SECTIONS[0],
+    [activeSection]
+  );
+  const ActiveSectionIcon = activeSectionMeta.icon;
 
   // Filters & Sorting
   const [statusFilter, setStatusFilter] = useState('ALL');
@@ -168,54 +243,67 @@ export default function OFSPage() {
   };
 
   useEffect(() => {
-    fetchData();
+    if (activeSection !== 'ofs') return undefined;
+    if (ofsList.length === 0) {
+      fetchData();
+    }
     const intervalId = setInterval(() => {
       if (isPageVisible() && isIpoBiddingHoursIST()) {
         fetchData(true);
       }
     }, 180000);
     return () => clearInterval(intervalId);
-  }, []);
+  }, [activeSection]);
 
-  const loadOfsDetail = async (ofs, forceRefresh = false) => {
+  const loadOfsDetail = async (ofs, { forceRefresh = false, silent = false } = {}) => {
     const myRequestId = ++requestIdRef.current;
-    if (!forceRefresh) {
-      setSelectedOfs(ofs);
-      setDetailData(null);
-      setDetailLoading(true);
-    } else {
-      setDetailRefreshing(true);
+    if (!silent) {
+      if (!forceRefresh) {
+        setSelectedOfs(ofs);
+        setDetailData(null);
+        setDetailLoading(true);
+      } else {
+        setDetailRefreshing(true);
+      }
+      setDetailError(null);
     }
-    setDetailError(null);
 
-    if (!ofs.slug) {
-      setDetailError('Detailed order book is unavailable for this entry.');
-      setDetailLoading(false);
-      setDetailRefreshing(false);
+    if (!ofs?.slug) {
+      if (!silent) {
+        setDetailError('Detailed order book is unavailable for this entry.');
+        setDetailLoading(false);
+        setDetailRefreshing(false);
+      }
       return;
     }
 
     try {
-      const shouldForceLive = forceRefresh || ofs.status === 'OPEN';
-      const endpoint = shouldForceLive
-        ? `/api/market/ofs/${ofs.slug}?refresh=true`
-        : `/api/market/ofs/${ofs.slug}`;
+      const params = new URLSearchParams();
+      if (forceRefresh) {
+        params.set('refresh', 'true');
+      } else if (ofs.status === 'OPEN') {
+        params.set('live', 'true');
+      }
+      const qs = params.toString();
+      const endpoint = `/api/market/ofs/${ofs.slug}${qs ? `?${qs}` : ''}`;
       const data = await apiClient(endpoint);
       if (requestIdRef.current !== myRequestId) return;
       setDetailData(data);
     } catch (err) {
       if (requestIdRef.current !== myRequestId) return;
       console.error(err);
-      setDetailError('Could not load Order Book details. Please check connection.');
+      if (!silent) {
+        setDetailError('Could not load Order Book details. Please check connection.');
+      }
     } finally {
-      if (requestIdRef.current === myRequestId) {
+      if (requestIdRef.current === myRequestId && !silent) {
         setDetailLoading(false);
         setDetailRefreshing(false);
       }
     }
   };
 
-  const openDetailModal = (ofs) => loadOfsDetail(ofs, false);
+  const openDetailModal = (ofs) => loadOfsDetail(ofs, { forceRefresh: false, silent: false });
 
   const closeModal = () => {
     requestIdRef.current += 1;
@@ -225,6 +313,33 @@ export default function OFSPage() {
     setDetailLoading(false);
     setDetailRefreshing(false);
   };
+
+  // Silent 30-second live Order Book auto-refresh ONLY while modal is open on an OPEN OFS
+  useEffect(() => {
+    if (!selectedOfs || selectedOfs.status !== 'OPEN' || !selectedOfs.slug) {
+      return undefined;
+    }
+
+    let lastPollAt = Date.now();
+    const intervalId = setInterval(() => {
+      if (!isPageVisible()) return;
+      lastPollAt = Date.now();
+      loadOfsDetail(selectedOfs, { forceRefresh: false, silent: true });
+    }, 30000);
+
+    const handleVisibilityChange = () => {
+      if (isPageVisible() && Date.now() - lastPollAt >= 30000) {
+        lastPollAt = Date.now();
+        loadOfsDetail(selectedOfs, { forceRefresh: false, silent: true });
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [selectedOfs?.slug, selectedOfs?.status]);
 
   // Keyboard Escape & body scroll lock while modal open
   useEffect(() => {
@@ -411,7 +526,7 @@ export default function OFSPage() {
           }}
           className="fixed inset-0 z-[100] flex items-center justify-center p-0 sm:p-4 md:p-6 bg-slate-900/55 dark:bg-black/80 backdrop-blur-sm animate-fade-in"
         >
-          <div className="w-full h-full sm:h-auto sm:max-h-[90vh] max-w-6xl rounded-none sm:rounded-2xl overflow-hidden border border-border bg-surface shadow-2xl flex flex-col">
+          <div className="w-full h-full sm:h-[88vh] sm:max-h-[820px] max-w-6xl rounded-none sm:rounded-2xl overflow-hidden border border-border bg-surface shadow-2xl flex flex-col">
             {/* Modal Header */}
             <div className="shrink-0 px-4 sm:px-6 py-4 border-b border-border bg-surface">
               <div className="flex items-start sm:items-center justify-between gap-3">
@@ -466,7 +581,7 @@ export default function OFSPage() {
 
                   {selectedOfs.slug && (
                     <button
-                      onClick={() => loadOfsDetail(selectedOfs, true)}
+                      onClick={() => loadOfsDetail(selectedOfs, { forceRefresh: true, silent: false })}
                       disabled={detailLoading || detailRefreshing}
                       title="Refresh order book from exchange feed"
                       className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-border bg-surface hover:bg-surfaceHover text-xs font-semibold text-textPrimary transition-colors disabled:opacity-50 cursor-pointer"
@@ -579,7 +694,7 @@ export default function OFSPage() {
                     </div>
 
                     {detailData.bidBook && detailData.bidBook.length > 0 ? (
-                      <div className="flex-1 min-h-0 max-h-[420px] lg:max-h-none overflow-auto scrollbar-hide">
+                      <div className="flex-1 min-h-0 max-h-[420px] lg:max-h-none overflow-y-auto overflow-x-auto overscroll-contain">
                         <table className="w-full text-left text-xs border-collapse">
                           <thead className="sticky top-0 z-20 bg-background border-b border-border text-[10px] uppercase tracking-wider font-bold text-textMuted">
                             <tr>
@@ -857,10 +972,16 @@ export default function OFSPage() {
             {/* Modal Footer */}
             <div className="shrink-0 px-4 sm:px-6 py-3 border-t border-border bg-surface flex items-center justify-between gap-3">
               <div className="flex items-center gap-2 text-[11px] text-textMuted min-w-0">
-                <Clock className="w-3.5 h-3.5 shrink-0 text-primary" />
+                <span
+                  className={clsx(
+                    'w-2 h-2 rounded-full shrink-0',
+                    selectedOfs.status === 'OPEN' ? 'bg-emerald-500 animate-pulse' : 'bg-textMuted/40'
+                  )}
+                />
                 <span className="truncate">
+                  {selectedOfs.status === 'OPEN' ? 'Live auto-refresh every 30s • ' : ''}
                   {detailData?.scrapedAt
-                    ? `Fetched ${new Date(detailData.scrapedAt).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })} IST`
+                    ? `Synced ${formatTimeAgo(Math.max(0, Math.floor((nowTime - new Date(detailData.scrapedAt).getTime()) / 1000)))}`
                     : 'Exchange OFS Bid Book'}
                 </span>
               </div>
@@ -883,45 +1004,58 @@ export default function OFSPage() {
       <section className="rounded-2xl sm:rounded-3xl border border-border bg-surface shadow-sm p-5 sm:p-6">
         <div className="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-5">
           <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2 mb-3">
-              {isStaleData || consecutiveFailures > 0 ? (
-                <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-500/25 bg-amber-500/10 px-2.5 py-1 text-[11px] font-bold text-amber-600 dark:text-amber-400">
-                  <AlertTriangle className="w-3.5 h-3.5" />
-                  {consecutiveFailures > 2 ? 'Sync delayed' : 'Exchange Snapshot'}
+            {activeSection === 'ofs' ? (
+              <div className="flex flex-wrap items-center gap-2 mb-3">
+                {isStaleData || consecutiveFailures > 0 ? (
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-500/25 bg-amber-500/10 px-2.5 py-1 text-[11px] font-bold text-amber-600 dark:text-amber-400">
+                    <AlertTriangle className="w-3.5 h-3.5" />
+                    {consecutiveFailures > 2 ? 'Sync delayed' : 'Exchange Snapshot'}
+                  </span>
+                ) : hasOpenIssue ? (
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/25 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-bold text-emerald-600 dark:text-emerald-400">
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                    Live Market Feed
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/25 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    Market Synchronized
+                  </span>
+                )}
+
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-background px-2.5 py-1 text-[11px] font-semibold text-textMuted">
+                  <Clock className="w-3.5 h-3.5 text-primary" />
+                  {isStaleData ? `Snapshot ${formattedSyncTime}` : `Updated ${formattedSyncTime}`}
                 </span>
-              ) : hasOpenIssue ? (
+
+                <span className="hidden sm:inline-flex items-center gap-1.5 rounded-full border border-border bg-background px-2.5 py-1 text-[11px] font-semibold text-textMuted">
+                  <Layers className="w-3.5 h-3.5 text-textMuted" />
+                  {ofsList.length} tracked
+                </span>
+              </div>
+            ) : (
+              <div className="flex flex-wrap items-center gap-2 mb-3">
                 <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/25 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-bold text-emerald-600 dark:text-emerald-400">
                   <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                  Live Market Feed
+                  Live Corporate Feed
                 </span>
-              ) : (
-                <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/25 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">
-                  <CheckCircle2 className="w-3.5 h-3.5" />
-                  Market Synchronized
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-background px-2.5 py-1 text-[11px] font-semibold text-textMuted">
+                  <ActiveSectionIcon className="w-3.5 h-3.5 text-primary" />
+                  {activeSectionMeta.title}
                 </span>
-              )}
-
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-background px-2.5 py-1 text-[11px] font-semibold text-textMuted">
-                <Clock className="w-3.5 h-3.5 text-primary" />
-                {isStaleData ? `Snapshot ${formattedSyncTime}` : `Updated ${formattedSyncTime}`}
-              </span>
-
-              <span className="hidden sm:inline-flex items-center gap-1.5 rounded-full border border-border bg-background px-2.5 py-1 text-[11px] font-semibold text-textMuted">
-                <Layers className="w-3.5 h-3.5 text-textMuted" />
-                {ofsList.length} tracked
-              </span>
-            </div>
+              </div>
+            )}
 
             <div className="flex items-start gap-3.5">
               <div className="hidden sm:flex w-11 h-11 shrink-0 rounded-xl bg-primary/10 border border-primary/20 items-center justify-center">
-                <Building2 className="w-5 h-5 text-primary" />
+                <ActiveSectionIcon className="w-5 h-5 text-primary" />
               </div>
               <div className="min-w-0">
                 <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-textPrimary font-display">
-                  Offer For Sale (OFS)
+                  Bids
                 </h1>
                 <p className="mt-1 text-xs sm:text-sm text-textMuted max-w-2xl leading-relaxed">
-                  Track active, upcoming, and recently closed NSE + BSE Offer For Sale issues with cumulative bid books and indicative clearing prices.
+                  {activeSectionMeta.subtitle}
                 </p>
               </div>
             </div>
@@ -929,16 +1063,67 @@ export default function OFSPage() {
 
           <div className="flex w-full xl:w-auto gap-2">
             <button
-              onClick={() => fetchData(false, true)}
-              disabled={loading}
+              onClick={() => {
+                if (activeSection === 'ofs') {
+                  fetchData(false, true);
+                } else {
+                  setCatRefreshCount((c) => c + 1);
+                }
+              }}
+              disabled={activeSection === 'ofs' && loading}
               className="flex-1 xl:flex-none inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border border-border bg-background hover:bg-surfaceHover text-xs sm:text-sm font-bold text-textPrimary transition-colors active:scale-[0.98] disabled:opacity-50 cursor-pointer"
             >
-              <RefreshCw className={clsx('w-4 h-4 text-primary', loading && 'animate-spin')} />
+              <RefreshCw className={clsx('w-4 h-4 text-primary', activeSection === 'ofs' && loading && 'animate-spin')} />
               <span>Refresh</span>
             </button>
           </div>
         </div>
+
+        {/* Corporate Offer & Bids Category Switcher */}
+        <div className="mt-5 pt-4 border-t border-border">
+          <div
+            role="tablist"
+            aria-label="Bids categories"
+            className="flex items-center gap-2 overflow-x-auto scrollbar-hide pb-0.5"
+          >
+            {BIDS_SECTIONS.map((sec) => {
+              const Icon = sec.icon;
+              const isSelected = activeSection === sec.id;
+              return (
+                <button
+                  key={sec.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={isSelected}
+                  onClick={() => setActiveSection(sec.id)}
+                  className={clsx(
+                    'inline-flex items-center gap-2 whitespace-nowrap rounded-xl border px-3.5 py-2 text-xs font-bold transition-all cursor-pointer shrink-0',
+                    isSelected
+                      ? 'border-primary bg-primary text-white shadow-sm'
+                      : 'border-border bg-background text-textMuted hover:bg-surfaceHover hover:text-textPrimary'
+                  )}
+                >
+                  <Icon className={clsx('w-3.5 h-3.5', isSelected ? 'text-white' : 'text-primary')} />
+                  <span>{sec.label}</span>
+                  {sec.live && (
+                    <span
+                      className={clsx(
+                        'w-1.5 h-1.5 rounded-full',
+                        isSelected ? 'bg-white' : 'bg-emerald-500'
+                      )}
+                    />
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </div>
       </section>
+
+      {activeSection !== 'ofs' ? (
+        <BidsCategoryView sectionMeta={activeSectionMeta} refreshSignal={catRefreshCount} />
+      ) : (
+        <>
 
       {/* 4 Clean KPI Cards */}
       <section className="grid grid-cols-2 xl:grid-cols-4 gap-3">
@@ -1366,6 +1551,8 @@ export default function OFSPage() {
           </div>
         )}
       </section>
+      </>
+      )}
 
       {orderBookModal}
     </PageTransition>

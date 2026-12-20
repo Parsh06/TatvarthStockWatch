@@ -27,7 +27,7 @@ const mobileNav = [
   { to: '/result-calendar',   icon: CalendarCheck,   label: 'Financials' },
   { to: '/ipo-gmp',           icon: Rocket,          label: 'IPO GMP'    },
   { to: '/ipo-check',          icon: FileCheck2,      label: 'IPO Check' },
-  { to: '/ofs',               icon: Building2,       label: 'OFS Tracker'},
+  { to: '/bids',              icon: Building2,       label: 'Bids'       },
   { to: '/gainers-losers',    icon: TrendingUp,      label: 'Gain/Loss' },
   { to: '/volume-spurt',      icon: Zap,             label: 'Vol Spurt' },
   { to: '/calendar',          icon: CalendarDays,    label: 'Calendar'  },

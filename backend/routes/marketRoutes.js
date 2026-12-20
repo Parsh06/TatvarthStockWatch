@@ -9,6 +9,7 @@ const { fetchIpoFundamentals } = require('../lib/chittorgarhScraper');
 const { analyzeIpo } = require('../lib/ipoAiAnalyzer');
 const { reserveAiQuota, refundAiQuota } = require('../lib/planLimits');
 const { getLatestOfs, fetchOfsList, fetchOfsDetail } = require('../lib/ofsScraper');
+const { fetchBidCategoryList, fetchBidCategoryDetail, resolveCategoryConfig } = require('../lib/corporateActionsScraper');
 const { getLatestFiiDiiData } = require('../services/fiiDiiService');
 
 module.exports = function marketRoutes(verifyToken) {
@@ -215,8 +216,9 @@ module.exports = function marketRoutes(verifyToken) {
     try {
       const { slug } = req.params;
       const force = req.query.force === 'true' || req.query.refresh === 'true';
-      const detail = await fetchOfsDetail(slug, { forceRefresh: force });
-      if (force || detail?.stale) {
+      const live = req.query.live === 'true' || req.query.live === '1';
+      const detail = await fetchOfsDetail(slug, { forceRefresh: force, live });
+      if (force || live || detail?.stale) {
         res.setHeader('Cache-Control', 'private, no-cache, no-store, must-revalidate');
       } else {
         res.setHeader('Cache-Control', 'public, max-age=30, stale-while-revalidate=60');
@@ -233,6 +235,79 @@ module.exports = function marketRoutes(verifyToken) {
         bidBook: [],
         error: err.message
       });
+    }
+  });
+
+  // GET /api/market/bids/:category
+  // Unified corporate actions & Bids list endpoint (OFS, BuyBack, Rights Issue, Bonus, Splits, NCD, Open Offers)
+  router.get('/bids/:category', verifyToken, async (req, res) => {
+    try {
+      const { category } = req.params;
+      const force = req.query.force === 'true' || req.query.refresh === 'true';
+
+      if (category === 'ofs') {
+        const snapshot = await fetchOfsList({ forceRefresh: force });
+        res.setHeader(
+          'Cache-Control',
+          (force || snapshot?.stale)
+            ? 'private, no-cache, no-store, must-revalidate'
+            : 'public, max-age=30, stale-while-revalidate=60'
+        );
+        return res.json(snapshot);
+      }
+
+      if (!resolveCategoryConfig(category)) {
+        return res.status(400).json({ error: `Unsupported bids category: ${category}` });
+      }
+
+      const payload = await fetchBidCategoryList(category, { forceRefresh: force });
+      res.setHeader(
+        'Cache-Control',
+        (force || payload?.stale)
+          ? 'private, no-cache, no-store, must-revalidate'
+          : 'public, max-age=120, stale-while-revalidate=300'
+      );
+      return res.json(payload);
+    } catch (err) {
+      console.error(`[Bids Route Error for ${req.params.category}]`, err.message);
+      return res.status(500).json({ error: 'Failed to load category data', details: err.message });
+    }
+  });
+
+  // GET /api/market/bids/:category/:slug
+  // Fetches issue detail facts & tables across all Bids categories
+  router.get('/bids/:category/:slug', verifyToken, async (req, res) => {
+    try {
+      const { category, slug } = req.params;
+      const force = req.query.force === 'true' || req.query.refresh === 'true';
+      const live = req.query.live === 'true' || req.query.live === '1';
+
+      if (category === 'ofs') {
+        const detail = await fetchOfsDetail(slug, { forceRefresh: force, live });
+        res.setHeader(
+          'Cache-Control',
+          (force || live || detail?.stale)
+            ? 'private, no-cache, no-store, must-revalidate'
+            : 'public, max-age=30, stale-while-revalidate=60'
+        );
+        return res.json(detail);
+      }
+
+      if (!resolveCategoryConfig(category)) {
+        return res.status(400).json({ error: `Unsupported bids category: ${category}` });
+      }
+
+      const detail = await fetchBidCategoryDetail(category, slug, { forceRefresh: force });
+      res.setHeader(
+        'Cache-Control',
+        (force || detail?.stale)
+          ? 'private, no-cache, no-store, must-revalidate'
+          : 'public, max-age=120, stale-while-revalidate=300'
+      );
+      return res.json(detail);
+    } catch (err) {
+      console.error(`[Bids Detail Route Error for ${req.params.category}/${req.params.slug}]`, err.message);
+      return res.status(500).json({ error: 'Failed to load issue details', details: err.message });
     }
   });
 

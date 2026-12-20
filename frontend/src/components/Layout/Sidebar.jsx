@@ -18,7 +18,7 @@ const NAV_TOP = [
   { to: '/result-calendar',    icon: CalendarCheck,   label: 'Financial Results' },
   { to: '/ipo-gmp',            icon: Rocket,          label: 'IPO GMP Tracker' },
   { to: '/ipo-check',           icon: FileCheck2,      label: 'IPO Check' },
-  { to: '/ofs',                icon: Building2,       label: 'OFS Tracker' },
+  { to: '/bids',               icon: Building2,       label: 'Bids' },
   { to: '/gainers-losers',     icon: TrendingUp,      label: 'Top Gainers/Losers' },
   { to: '/volume-spurt',       icon: Zap,             label: 'Live Volume Spurt' },
   { to: '/news',               icon: Newspaper,       label: 'Market News' },

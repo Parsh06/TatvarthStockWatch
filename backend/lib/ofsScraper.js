@@ -6,9 +6,13 @@ const { getDb } = require('./mongoClient');
 
 // In-memory live cache & snapshot
 let _ofsListCache = { data: null, fetchedAt: 0, stale: false, consecutiveFailures: 0 };
-const _ofsDetailCache = new Map(); // slug -> { data, fetchedAt }
+const _ofsDetailCache = new Map(); // slug -> { data, fetchedAt, lastDbWriteAt, fingerprint, isClosed }
+const _inFlightDetailPromises = new Map(); // slug -> Promise
 
 const CACHE_TTL_MS = 60 * 1000; // 1 minute (60,000ms)
+const DETAIL_LIVE_TTL_MS = 25 * 1000; // Coalesce 30s multi-user polls safely within 25s
+const DETAIL_CLOSED_TTL_MS = 15 * 60 * 1000; // Cache closed/final bid books for 15m in RAM
+const DETAIL_MONGO_SAVE_MS = 3 * 60 * 1000; // Throttle MongoDB writes unless book changed
 let _pollerTimer = null;
 
 const OFS_PROFILES = [
@@ -417,19 +421,49 @@ function parseBidBookTable($, $tbl) {
   return rows;
 }
 
+function isDetailClosed(slug, bodyText = '') {
+  const listSnap = getLatestOfs();
+  const match = (listSnap?.data || []).find((i) => i.slug === slug || i.id === slug);
+  if (match && match.status === 'CLOSED') return true;
+  if (match && (match.status === 'OPEN' || match.status === 'UPCOMING')) return false;
+  return /\bStatus\s+Closed\b/i.test(bodyText);
+}
+
 /**
- * Scrapes specific OFS detail page for Cut-off Price & Live Combined NSE+BSE Bid Book
+ * Scrapes specific OFS detail page for Cut-off Price & Live Combined NSE+BSE Bid Book.
+ * Coalesces concurrent polls in-flight and respects tiered TTLs so 30s polling never hits
+ * upstream or database limits regardless of active user count.
  */
 async function fetchOfsDetail(slug, options = {}) {
   if (!slug) throw new Error('OFS Slug is required');
-  const { forceRefresh = false } = options;
+  const { forceRefresh = false, live = false } = options;
   const now = Date.now();
 
   const cached = _ofsDetailCache.get(slug);
-  if (!forceRefresh && cached && (now - cached.fetchedAt) < CACHE_TTL_MS) {
-    return cached.data;
+  if (!forceRefresh && cached) {
+    const effectiveTtl = live
+      ? DETAIL_LIVE_TTL_MS
+      : (cached.isClosed && cached.data?.bidBook?.length > 0 ? DETAIL_CLOSED_TTL_MS : CACHE_TTL_MS);
+    if ((now - cached.fetchedAt) < effectiveTtl) {
+      return cached.data;
+    }
   }
 
+  // Coalesce concurrent requests for the same slug into a single upstream fetch
+  if (!forceRefresh && _inFlightDetailPromises.has(slug)) {
+    return _inFlightDetailPromises.get(slug);
+  }
+
+  const promise = _executeFetchOfsDetail(slug, now, cached).finally(() => {
+    if (_inFlightDetailPromises.get(slug) === promise) {
+      _inFlightDetailPromises.delete(slug);
+    }
+  });
+  _inFlightDetailPromises.set(slug, promise);
+  return promise;
+}
+
+async function _executeFetchOfsDetail(slug, now, cached) {
   const url = `https://www.ipoguru.in/ofs/${slug}`;
 
   try {
@@ -494,18 +528,32 @@ async function fetchOfsDetail(slug, options = {}) {
       bidBook
     };
 
-    _ofsDetailCache.set(slug, { data: detailPayload, fetchedAt: now });
+    const fingerprint = `${detailPayload.summary.cutoffPrice}|${peakTotalBids}|${bidBook.length}|${subscription || ''}`;
+    const closedStatus = isDetailClosed(slug, bodyText);
+    const shouldWriteDb = !cached
+      || cached.fingerprint !== fingerprint
+      || (now - (cached.lastDbWriteAt || 0)) >= DETAIL_MONGO_SAVE_MS;
 
-    // Persist to MongoDB for resilient offline/cloud failover
-    try {
-      const db = await getDb();
-      await db.collection('ofs_details').updateOne(
-        { _id: slug },
-        { $set: { ...detailPayload, _id: slug, savedAt: new Date() } },
-        { upsert: true }
-      );
-    } catch (dbErr) {
-      console.warn('[OFS Scraper] MongoDB detail save warning:', dbErr.message);
+    _ofsDetailCache.set(slug, {
+      data: detailPayload,
+      fetchedAt: now,
+      lastDbWriteAt: shouldWriteDb ? now : (cached?.lastDbWriteAt || 0),
+      fingerprint,
+      isClosed: closedStatus,
+    });
+
+    // Persist to MongoDB only when payload changed or throttle window elapsed
+    if (shouldWriteDb) {
+      try {
+        const db = await getDb();
+        await db.collection('ofs_details').updateOne(
+          { _id: slug },
+          { $set: { ...detailPayload, _id: slug, savedAt: new Date() } },
+          { upsert: true }
+        );
+      } catch (dbErr) {
+        console.warn('[OFS Scraper] MongoDB detail save warning:', dbErr.message);
+      }
     }
 
     return detailPayload;
@@ -579,4 +627,7 @@ module.exports = {
   parseBidBookTable,
   recomputeOfsItemStatus,
   recomputeSnapshotStatuses,
+  requestWithProfiles,
+  isChallengeHtml,
+  normalizeCellValue,
 };

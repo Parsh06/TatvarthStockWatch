@@ -231,7 +231,7 @@ function AppRoutes() {
         }
       />
       <Route
-        path="/ofs"
+        path="/bids"
         element={
           <ProtectedRoute>
             <AppLayout>
@@ -240,6 +240,7 @@ function AppRoutes() {
           </ProtectedRoute>
         }
       />
+      <Route path="/ofs" element={<Navigate to="/bids" replace />} />
       <Route
         path="/ipo-check"
         element={

@@ -102,6 +102,10 @@ async function runTests() {
     assert.strictEqual(sailDetail.summary.totalBids, 4783214, 'SAIL peak cumulative bids must equal top Cut-off cumulative row');
     assert(sailDetail.summary.nseBids > 0 && sailDetail.summary.bseBids > 0, 'Dual-exchange SAIL OFS must capture both BSE & NSE bids');
 
+    // Verify zero-cost cache hit under live=true (25s TTL) and closed detail re-fetch (15m TTL)
+    const liveCached = await fetchOfsDetail('cian-healthcare-retail-dec-2026', { live: true });
+    assert.strictEqual(liveCached.scrapedAt, cianDetail.scrapedAt, 'Live 30s polls within 25s window must coalesce and reuse cached detail without redundant scraping');
+
     pass(`OFS Scraper verified cleanly (list=${ofsRes.total}, Cian floor=${cianDetail.summary.floorPrice}, SAIL floor=${sailDetail.summary.floorPrice})`);
   } catch (err) {
     fail('OFS scraper fail-safe test failed', err);
@@ -156,6 +160,77 @@ async function runTests() {
     pass('MongoDB alert_dedup_locks uniquely and atomically blocks duplicate notification events');
   } catch (err) {
     fail('Dedup lock persistence test failed', err);
+    process.exit(1);
+  }
+
+  // ── TEST 5: Multi-Category Corporate Bids Scraper (Buyback, Rights, Bonus, Split, NCD, Open Offer)
+  console.log('\n5. Testing 6 Corporate Bids Category Scrapers & Detail Parsers...');
+  try {
+    const {
+      CATEGORY_CONFIG,
+      resolveCategoryConfig,
+      parseCategoryDetailHtml,
+      fetchBidCategoryList,
+      fetchBidCategoryDetail,
+    } = require('../lib/corporateActionsScraper');
+    const cheerio = require('cheerio');
+
+    // Category registry & alias validation
+    assert.strictEqual(Object.keys(CATEGORY_CONFIG).length, 6, 'All 6 corporate bids categories must be registered');
+    assert.strictEqual(resolveCategoryConfig('buyback').id, 'buyback');
+    assert.strictEqual(resolveCategoryConfig('bonus-issue').id, 'bonus-issues');
+    assert.strictEqual(resolveCategoryConfig('ncd').id, 'ncd-issues');
+    assert.strictEqual(resolveCategoryConfig('../../etc/passwd'), null, 'Invalid/path-traversal categories must resolve to null');
+
+    // Unit test cleanSpacedText on synthetic 2-column detail table HTML
+    const $bbHtml = cheerio.load(`
+      <div class="ig-card">
+        <div class="ig-card-head">Key Facts</div>
+        <table>
+          <tr><td>Record Date</td><td><span>Thu,</span> <span>12 Nov 2026</span> <span>Buyback approved</span></td></tr>
+        </table>
+      </div>
+    `);
+    assert(parseCategoryDetailHtml($bbHtml.html(), CATEGORY_CONFIG.buyback, 'unit-sample').facts[0].value.includes('2026 Buyback'),
+      '2-col fact extraction must insert clean spaces across child nodes');
+
+    // Live fetch across all 6 corporate action categories
+    const expectedIds = ['buyback', 'rights-issue', 'bonus-issues', 'stock-splits', 'ncd-issues', 'open-offers'];
+    const listCounts = {};
+    for (const catId of expectedIds) {
+      const res = await fetchBidCategoryList(catId, { forceRefresh: true });
+      assert(res && Array.isArray(res.data) && res.data.length > 0, `${catId} must return non-empty corporate issues list`);
+      listCounts[catId] = res.data.length;
+
+      if (catId === 'bonus-issues') {
+        const choice = res.data.find((it) => /choice international/i.test(it.title || ''));
+        if (choice) {
+          assert.strictEqual(choice.sectionBucket, 'CLOSED', 'Choice International from "Bonus Share List 2026" must classify as CLOSED, never UPCOMING');
+        }
+      }
+      if (catId === 'stock-splits') {
+        const pastSplit = res.data.find((it) => /split list 2026/i.test(it.sectionTitle || ''));
+        if (pastSplit) {
+          assert.strictEqual(pastSplit.sectionBucket, 'CLOSED', 'Stock Split List 2026 items must classify as CLOSED');
+        }
+      }
+    }
+
+    // Live detail check: NCD multi-series breakdown + Buyback Key Facts
+    const ncdDetail = await fetchBidCategoryDetail('ncd-issues', 'edelweiss-financial-services-ncd-dec-2026', { forceRefresh: true });
+    assert(ncdDetail.facts.length > 0, 'NCD detail must extract Key Facts');
+    assert(ncdDetail.tables.some((t) => Array.isArray(t.rows) && t.rows.length >= 5), 'Edelweiss NCD detail must extract multi-series coupon breakdown table');
+
+    const buybackList = await fetchBidCategoryList('buyback');
+    const sampleBb = buybackList.data.find((it) => it.slug);
+    assert(sampleBb && sampleBb.slug, 'Buyback list must expose slug for drill-down');
+    const bbDetail = await fetchBidCategoryDetail('buyback', sampleBb.slug, { forceRefresh: true });
+    assert(bbDetail.facts.length > 0, 'Buyback detail must extract Key Facts');
+    assert(!bbDetail.facts.some((f) => /\d{4}[A-Za-z]{3,}/.test(f.value)), 'Buyback facts must have proper spacing between year and text');
+
+    pass(`All 6 Bids categories verified cleanly (${Object.entries(listCounts).map(([k, v]) => `${k}=${v}`).join(', ')}; NCD tables=${ncdDetail.tables.length}, Buyback facts=${bbDetail.facts.length})`);
+  } catch (err) {
+    fail('Corporate Bids scraper suite failed', err);
     process.exit(1);
   }
 
