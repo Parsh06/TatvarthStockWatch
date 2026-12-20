@@ -89,15 +89,17 @@ async function runTests() {
     assert.strictEqual(parsed4[0].cutoffStatus, 'FAIL');
     assert.strictEqual(parsed4[1].cutoffStatus, 'PASS ~52% allotted');
 
-    // Live detail check on 4-col Cian & 5-col SAIL
+    // Live detail check on 4-col Cian & 5-col SAIL (peak cumulative demand, never double-counted)
     const cianDetail = await fetchOfsDetail('cian-healthcare-retail-dec-2026', { forceRefresh: true });
     assert.strictEqual(cianDetail.summary.floorPrice, '₹51.00');
     assert.strictEqual(cianDetail.summary.cutoffPrice, '₹51.01');
-    assert(cianDetail.summary.totalBids > 0, 'Single-exchange OFS totalBids must be > 0');
+    assert.strictEqual(cianDetail.summary.subscription, '1.65x', 'Cian detail page must extract 1.65x subscription');
+    assert.strictEqual(cianDetail.summary.totalBids, 208103, 'Single-exchange OFS totalBids must reflect peak cumulative demand (2,08,103), not sum across rows');
     assert.strictEqual(cianDetail.summary.nseBids, 0, 'BSE-only OFS nseBids must be 0');
 
     const sailDetail = await fetchOfsDetail('sail-retail-dec-2026', { forceRefresh: true });
     assert.strictEqual(sailDetail.summary.floorPrice, '₹155.75', 'SAIL floor price must not match news dates like 11');
+    assert.strictEqual(sailDetail.summary.totalBids, 4783214, 'SAIL peak cumulative bids must equal top Cut-off cumulative row');
     assert(sailDetail.summary.nseBids > 0 && sailDetail.summary.bseBids > 0, 'Dual-exchange SAIL OFS must capture both BSE & NSE bids');
 
     pass(`OFS Scraper verified cleanly (list=${ofsRes.total}, Cian floor=${cianDetail.summary.floorPrice}, SAIL floor=${sailDetail.summary.floorPrice})`);

@@ -458,6 +458,12 @@ async function fetchOfsDetail(slug, options = {}) {
       }
     });
 
+    const bodyText = $('body').text().replace(/\s+/g, ' ');
+    const subMatch = bodyText.match(/Subscription\s+([\d,.]+x)/i);
+    const updatedMatch = bodyText.match(/(?:Live\s+)?Bid\s+Book\s+Updated\s+([0-9:]+\s*(?:AM|PM)\s*IST)/i);
+    const subscription = subMatch ? subMatch[1] : null;
+    const exchangeUpdated = updatedMatch ? updatedMatch[1].trim() : null;
+
     const bidBook = [];
     $('table').each((_, tbl) => {
       const headerText = $(tbl).find('thead tr').text().toLowerCase();
@@ -466,6 +472,12 @@ async function fetchOfsDetail(slug, options = {}) {
       }
     });
 
+    // OFS order-book quantities at each price level are ALREADY cumulative (>= price),
+    // so peak demand across rows is the true cumulative bid book size (never summed across levels).
+    const peakTotalBids = bidBook.reduce((max, row) => Math.max(max, parseNumber(row.totalQty)), 0);
+    const peakBseBids = bidBook.reduce((max, row) => Math.max(max, parseNumber(row.bseQty)), 0);
+    const peakNseBids = bidBook.reduce((max, row) => Math.max(max, parseNumber(row.nseQty)), 0);
+
     const detailPayload = {
       slug,
       pageTitle,
@@ -473,9 +485,11 @@ async function fetchOfsDetail(slug, options = {}) {
       summary: {
         cutoffPrice: cutoffPrice !== 'N/A' ? cutoffPrice : 'At Market/Floor',
         floorPrice: floorPrice !== 'N/A' ? floorPrice : 'N/A',
-        totalBids: bidBook.reduce((acc, row) => acc + parseNumber(row.totalQty), 0),
-        bseBids: bidBook.reduce((acc, row) => acc + parseNumber(row.bseQty), 0),
-        nseBids: bidBook.reduce((acc, row) => acc + parseNumber(row.nseQty), 0),
+        subscription,
+        exchangeUpdated,
+        totalBids: peakTotalBids,
+        bseBids: peakBseBids,
+        nseBids: peakNseBids,
       },
       bidBook
     };

@@ -214,7 +214,13 @@ module.exports = function marketRoutes(verifyToken) {
   router.get('/ofs/:slug', verifyToken, async (req, res) => {
     try {
       const { slug } = req.params;
-      const detail = await fetchOfsDetail(slug);
+      const force = req.query.force === 'true' || req.query.refresh === 'true';
+      const detail = await fetchOfsDetail(slug, { forceRefresh: force });
+      if (force || detail?.stale) {
+        res.setHeader('Cache-Control', 'private, no-cache, no-store, must-revalidate');
+      } else {
+        res.setHeader('Cache-Control', 'public, max-age=30, stale-while-revalidate=60');
+      }
       res.json(detail);
     } catch (err) {
       console.warn(`[OFS Route] Fallback for ${req.params.slug}:`, err.message);
