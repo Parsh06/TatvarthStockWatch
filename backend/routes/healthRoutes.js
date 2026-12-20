@@ -61,10 +61,12 @@ router.get('/notification', async (req, res) => {
     res.json({
       redis: {
         status: circuit.circuitOpen ? 'in-memory-fallback' : (UPSTASH_ENABLED ? 'healthy' : 'disabled'),
-        circuit,
+        circuit: {
+          circuitOpen: Boolean(circuit.circuitOpen),
+        },
       },
       routing: {
-        allScopeUsersCount: allScopeUsers.length,
+        allScopeConfigured: allScopeUsers.length > 0,
       },
       notificationEngine: {
         mode: process.env.NOTIFICATION_ENGINE_MODE || 'inverted',

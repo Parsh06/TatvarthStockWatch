@@ -33,10 +33,21 @@ service cloud.firestore {
       // User can read their own profile document (to check account/approval/disabled status), or verified Admin can inspect any profile
       allow read: if isOwner(userId) || isAdmin();
       
-      // On registration/create: Users cannot self-elevate to admin or grant themselves entitlements
+      // On registration/create: Users cannot self-elevate to admin/approved/paid tier or grant themselves entitlements
       allow create: if isOwner(userId) && isNotDisabled() &&
         request.resource.data.get('role', 'user') == 'user' &&
         request.resource.data.get('disabled', false) == false &&
+        request.resource.data.get('approvalStatus', 'pending') == 'pending' &&
+        request.resource.data.get('plan', 'basic') == 'basic' &&
+        !('planStatus' in request.resource.data) &&
+        !('planExpiresAt' in request.resource.data) &&
+        !('planAmountPaid' in request.resource.data) &&
+        !('planPaymentRef' in request.resource.data) &&
+        !('planHistory' in request.resource.data) &&
+        !('dailyAiUsage' in request.resource.data) &&
+        !('pendingPlanRequest' in request.resource.data) &&
+        !('approvedAt' in request.resource.data) &&
+        !('approvedBy' in request.resource.data) &&
         (
           !('entitlements' in request.resource.data) ||
           (
@@ -45,12 +56,28 @@ service cloud.firestore {
           )
         );
 
-      // On update: Users can update preferences, but CANNOT modify role, entitlements, or disabled state
-      // (All role/entitlement adjustments are executed strictly via the backend Admin SDK)
+      // On update: Users can update preferences, but CANNOT modify role, entitlements, disabled state, approval status, membership plan, or AI usage quotas
+      // (All security-sensitive fields are modified strictly via backend Firebase Admin SDK)
       allow update: if isOwner(userId) && isNotDisabled() &&
         (!('role' in request.resource.data) || request.resource.data.role == resource.data.get('role', 'user')) &&
         (!('entitlements' in request.resource.data) || request.resource.data.entitlements == resource.data.get('entitlements', {})) &&
-        (!('disabled' in request.resource.data) || request.resource.data.disabled == resource.data.get('disabled', false));
+        (!('disabled' in request.resource.data) || request.resource.data.disabled == resource.data.get('disabled', false)) &&
+        (!('approvalStatus' in request.resource.data) || request.resource.data.approvalStatus == resource.data.get('approvalStatus', 'pending')) &&
+        (!('approvedAt' in request.resource.data) || request.resource.data.approvedAt == resource.data.get('approvedAt', null)) &&
+        (!('approvedBy' in request.resource.data) || request.resource.data.approvedBy == resource.data.get('approvedBy', null)) &&
+        (!('approvalRetained' in request.resource.data) || request.resource.data.approvalRetained == resource.data.get('approvalRetained', false)) &&
+        (!('rejectedReason' in request.resource.data) || request.resource.data.rejectedReason == resource.data.get('rejectedReason', null)) &&
+        (!('plan' in request.resource.data) || request.resource.data.plan == resource.data.get('plan', 'basic')) &&
+        (!('planStatus' in request.resource.data) || request.resource.data.planStatus == resource.data.get('planStatus', 'active')) &&
+        (!('planStartedAt' in request.resource.data) || request.resource.data.planStartedAt == resource.data.get('planStartedAt', null)) &&
+        (!('planExpiresAt' in request.resource.data) || request.resource.data.planExpiresAt == resource.data.get('planExpiresAt', null)) &&
+        (!('planBilling' in request.resource.data) || request.resource.data.planBilling == resource.data.get('planBilling', null)) &&
+        (!('planAmountPaid' in request.resource.data) || request.resource.data.planAmountPaid == resource.data.get('planAmountPaid', null)) &&
+        (!('planPaymentMethod' in request.resource.data) || request.resource.data.planPaymentMethod == resource.data.get('planPaymentMethod', null)) &&
+        (!('planPaymentRef' in request.resource.data) || request.resource.data.planPaymentRef == resource.data.get('planPaymentRef', null)) &&
+        (!('planHistory' in request.resource.data) || request.resource.data.planHistory == resource.data.get('planHistory', [])) &&
+        (!('dailyAiUsage' in request.resource.data) || request.resource.data.dailyAiUsage == resource.data.get('dailyAiUsage', {})) &&
+        (!('pendingPlanRequest' in request.resource.data) || request.resource.data.pendingPlanRequest == resource.data.get('pendingPlanRequest', null));
 
       // Deletion of root user doc via client SDK is prevented
       allow delete: if false;

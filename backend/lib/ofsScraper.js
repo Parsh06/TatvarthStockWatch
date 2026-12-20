@@ -435,11 +435,14 @@ function isDetailClosed(slug, bodyText = '') {
  * upstream or database limits regardless of active user count.
  */
 async function fetchOfsDetail(slug, options = {}) {
-  if (!slug) throw new Error('OFS Slug is required');
+  const cleanSlug = String(slug || '').trim().toLowerCase();
+  if (!cleanSlug || !/^[a-z0-9-]+$/.test(cleanSlug)) {
+    throw new Error('Invalid OFS slug');
+  }
   const { forceRefresh = false, live = false } = options;
   const now = Date.now();
 
-  const cached = _ofsDetailCache.get(slug);
+  const cached = _ofsDetailCache.get(cleanSlug);
   if (!forceRefresh && cached) {
     const effectiveTtl = live
       ? DETAIL_LIVE_TTL_MS
@@ -450,16 +453,16 @@ async function fetchOfsDetail(slug, options = {}) {
   }
 
   // Coalesce concurrent requests for the same slug into a single upstream fetch
-  if (!forceRefresh && _inFlightDetailPromises.has(slug)) {
-    return _inFlightDetailPromises.get(slug);
+  if (!forceRefresh && _inFlightDetailPromises.has(cleanSlug)) {
+    return _inFlightDetailPromises.get(cleanSlug);
   }
 
-  const promise = _executeFetchOfsDetail(slug, now, cached).finally(() => {
-    if (_inFlightDetailPromises.get(slug) === promise) {
-      _inFlightDetailPromises.delete(slug);
+  const promise = _executeFetchOfsDetail(cleanSlug, now, cached).finally(() => {
+    if (_inFlightDetailPromises.get(cleanSlug) === promise) {
+      _inFlightDetailPromises.delete(cleanSlug);
     }
   });
-  _inFlightDetailPromises.set(slug, promise);
+  _inFlightDetailPromises.set(cleanSlug, promise);
   return promise;
 }
 

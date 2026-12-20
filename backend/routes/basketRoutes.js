@@ -271,8 +271,8 @@ router.post('/', verifyToken, async (req, res) => {
 // ── GET /api/baskets/:slug (PUBLIC — No Auth Barrier) ─────────────────────────
 router.get('/:slug', async (req, res) => {
   const rawSlug = String(req.params.slug || '').trim().toLowerCase();
-  if (!rawSlug) {
-    return res.status(400).json({ success: false, error: 'Basket slug is required' });
+  if (!rawSlug || !/^[a-z0-9_-]{1,80}$/.test(rawSlug)) {
+    return res.status(400).json({ success: false, error: 'Invalid basket slug' });
   }
 
   try {

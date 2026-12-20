@@ -5,8 +5,8 @@ import { useWatchlist } from '../../contexts/WatchlistContext'
 import ScriptSearchInput from '../Common/ScriptSearchInput'
 import toast from 'react-hot-toast'
 import { Spinner } from '../Common/Loader'
+import { apiClient } from '../../services/apiClient'
 
-const BACKEND    = import.meta.env.VITE_BACKEND_URL || ''
 const EXCHANGES  = ['BSE', 'NSE', 'BOTH']
 const PRESET_GROUPS = ['Banking', 'IT', 'Pharma', 'Energy', 'FMCG', 'Auto', 'Infrastructure', 'Consumer', 'Metals', 'Telecom']
 
@@ -50,11 +50,10 @@ export default function AddScriptModal({ isOpen, onClose }) {
     if (!selected?.bseCode) return
     let cancelled = false
     setQL(true); setLiveQ(null)
-    fetch(`${BACKEND}/api/bse/quote?codes=${selected.bseCode}`)
-      .then(r => r.json())
+    apiClient(`/api/bse/quote?codes=${encodeURIComponent(selected.bseCode)}`)
       .then(d => {
         if (cancelled) return
-        setLiveQ(d.quotes?.[selected.bseCode] || null)
+        setLiveQ(d?.quotes?.[selected.bseCode] || null)
       })
       .catch(() => {})
       .finally(() => { if (!cancelled) setQL(false) })

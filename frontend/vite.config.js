@@ -7,6 +7,7 @@ export default defineConfig({
     'process.env': {},
   },
   build: {
+    sourcemap: false,
     rollupOptions: {
       output: {
         manualChunks: {

@@ -61,13 +61,24 @@ async function runModularServerTests() {
     const pushKeyRes = await testEndpoint(server, port, '/api/push/public-key');
     assert('GET /api/push/public-key returns 200 with publicKey field', pushKeyRes.statusCode === 200 && typeof pushKeyRes.body.publicKey === 'string');
 
-    // 4. Cron unauthorized check
+    // 4. Cron unauthorized check (incl. spoofed x-vercel-cron header rejection)
     const cronNoSecret = await testEndpoint(server, port, '/api/cron/trigger');
     assert('GET /api/cron/trigger without secret returns 401 Unauthorized', cronNoSecret.statusCode === 401);
 
-    // 5. Protected route without auth check (e.g. watchlist)
+    const cronSpoofHeader = await testEndpoint(server, port, '/api/cron/trigger', {
+      headers: { 'x-vercel-cron': '1' },
+    });
+    assert('GET /api/cron/trigger rejects spoofed x-vercel-cron header with 401', cronSpoofHeader.statusCode === 401);
+
+    // 5. Protected routes without auth check (watchlist, announcements, BSE, Bids)
     const watchlistNoAuth = await testEndpoint(server, port, '/api/watchlist');
     assert('GET /api/watchlist routes through auth middleware', [200, 401].includes(watchlistNoAuth.statusCode));
+
+    const annNoAuth = await testEndpoint(server, port, '/api/announcements');
+    assert('GET /api/announcements without auth returns 401', annNoAuth.statusCode === 401);
+
+    const bseNoAuth = await testEndpoint(server, port, '/api/bse/search?q=TCS');
+    assert('GET /api/bse/search without auth returns 401', bseNoAuth.statusCode === 401);
 
     // 6. Search redirect
     const searchRes = await testEndpoint(server, port, '/api/search/scripts?q=TCS');

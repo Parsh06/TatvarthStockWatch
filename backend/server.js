@@ -43,13 +43,14 @@ const helmet  = require('helmet');
 const cors    = require('cors');
 const compression = require('compression');
 
-const { verifyToken, SECURE_MODE } = require('./lib/authMiddleware');
+const { verifyToken, verifyTokenAllowPending, SECURE_MODE } = require('./lib/authMiddleware');
 const { requireAdmin }              = require('./middleware/requireAdmin');
 const { requestIdMiddleware }       = require('./utils/requestId');
 const { stripClientUserParams }     = require('./middleware/authorization');
-const { globalRateLimiter }         = require('./middleware/rateLimiter');
+const { globalRateLimiter, strictRateLimiter } = require('./middleware/rateLimiter');
 
 const app  = express();
+app.set('trust proxy', 1);
 const PORT = process.env.PORT || 3000;
 
 // ── Security Headers (Enhanced Helmet Configuration) ───────────────────────────
@@ -218,7 +219,7 @@ app.post('/api/telegram-test', verifyToken, (req, res, next) => {
 });
 
 // ── User Onboarding Access Request & Admin Notification ─────────────────────
-app.post('/api/auth/onboarding-request', verifyToken, async (req, res) => {
+app.post('/api/auth/onboarding-request', verifyTokenAllowPending, async (req, res) => {
   try {
     const { db, admin } = require('./lib/firebaseAdmin');
     const { notifyAdminsOfNewAccessRequest } = require('./lib/userApprovalNotificationService');
@@ -388,7 +389,7 @@ app.post('/api/auth/onboarding-request', verifyToken, async (req, res) => {
 });
 
 // ── Manual Resend Approval Notification to Admins ──────────────────────────
-app.post('/api/auth/resend-approval-notification', verifyToken, async (req, res) => {
+app.post('/api/auth/resend-approval-notification', verifyTokenAllowPending, async (req, res) => {
   try {
     const { db, admin } = require('./lib/firebaseAdmin');
     const { notifyAdminsOfNewAccessRequest } = require('./lib/userApprovalNotificationService');
@@ -455,8 +456,8 @@ app.get('/api/system/platform-config', async (req, res) => {
   }
 });
 
-// User-authenticated manual data refresh
-app.post('/api/trigger', verifyToken, async (req, res) => {
+// User-authenticated manual data refresh (strictly rate-limited)
+app.post('/api/trigger', verifyToken, strictRateLimiter, async (req, res) => {
   try {
     const { runUserManualTrigger } = require('./services/cronService');
     const stats = await runUserManualTrigger();

@@ -131,8 +131,12 @@ async function scrapeBseBulkDealsAspx() {
 }
 
 module.exports = function(verifyToken) {
+  // Require verified & approved user authentication across all BSE market/proxy endpoints
+  if (typeof verifyToken === 'function') {
+    router.use(verifyToken);
+  }
 
-// ── OPEN: BSE top gainers / losers (market-wide, 5-min cache) ────────────────
+// ── PROTECTED: BSE top gainers / losers (market-wide, 5-min cache) ───────────
 router.get('/movers', async (req, res) => {
   const limit = Math.min(parseInt(req.query.limit || '10', 10), 50);
 
@@ -1765,7 +1769,9 @@ router.get('/insider/download', async (req, res) => {
       }
     }
 
-    const dateSuffix = (from && to) ? `${from}_to_${to}` : 'Latest';
+    const safeFrom = String(from || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 16);
+    const safeTo = String(to || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 16);
+    const dateSuffix = (safeFrom && safeTo) ? `${safeFrom}_to_${safeTo}` : 'Latest';
     const outFilename = `Tatvarth_Insider_Trading_${code ? code + '_' : ''}${dateSuffix}.csv`;
 
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');

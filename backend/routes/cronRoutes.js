@@ -1,17 +1,28 @@
 'use strict';
 
 const express = require('express');
+const crypto = require('crypto');
 const router = express.Router();
 const { runGlobalCronTick, runManualIpoClosingTick } = require('../services/cronService');
 
-function verifyCronSecret(req, res, next) {
-  // Support Vercel native cron invocation
-  if (req.headers['x-vercel-cron'] === '1') {
-    return next();
+function safeSecretMatch(provided, expected) {
+  if (!provided || !expected || typeof provided !== 'string' || typeof expected !== 'string') {
+    return false;
   }
-  const authHeader = req.headers.authorization || '';
-  const secret = req.query.secret || authHeader.replace('Bearer ', '');
-  if (!process.env.CRON_SECRET || secret !== process.env.CRON_SECRET) {
+  const bufA = Buffer.from(provided);
+  const bufB = Buffer.from(expected);
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+function verifyCronSecret(req, res, next) {
+  // Never trust client-supplied x-vercel-cron headers; always enforce cryptographic CRON_SECRET verification
+  const authHeader = String(req.headers.authorization || '');
+  const bearerToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+  const querySecret = typeof req.query.secret === 'string' ? req.query.secret.trim() : '';
+  const providedSecret = bearerToken || querySecret;
+
+  if (!process.env.CRON_SECRET || !safeSecretMatch(providedSecret, process.env.CRON_SECRET)) {
     return res.status(401).json({ error: 'Unauthorized' });
   }
   next();

@@ -13,7 +13,7 @@ const { fetchAllNSEAnnouncements } = require('../lib/nseScraper');
  * Retrieve market announcements with optional query filters.
  * Automatically fetches and populates from BSE/NSE if DB is empty for today or on refresh.
  */
-router.get('/', async (req, res) => {
+router.get('/', verifyToken, async (req, res) => {
   const { exchange, scriptCode, nseSymbol, limit: lim, since, refresh } = req.query;
   try {
     let list = await getAnnouncements({
@@ -68,7 +68,7 @@ router.get('/', async (req, res) => {
       }
     }
 
-    res.setHeader('Cache-Control', 'public, max-age=5, stale-while-revalidate=15');
+    res.setHeader('Cache-Control', 'private, max-age=5, stale-while-revalidate=15');
     res.json({ data: list, total: list.length });
   } catch (e) {
     res.status(500).json({ error: e.message });
@@ -120,7 +120,7 @@ router.get('/my-count', verifyToken, async (req, res) => {
  * GET /api/announcements/stats
  * Announcement counts summary.
  */
-router.get('/stats', async (req, res) => {
+router.get('/stats', verifyToken, async (req, res) => {
   try {
     const mongoDb = await getDb();
     const col = mongoDb.collection('announcements');

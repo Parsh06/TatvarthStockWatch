@@ -95,8 +95,8 @@ export default function InsiderTradingPage() {
         const headers = {}
         if (token) headers['Authorization'] = `Bearer ${token}`
 
-        const backendUrl = import.meta.env.VITE_BACKEND_URL || ''
-        const res = await fetch(`${backendUrl}/api/bse/insider/download?from=${fromStr}&to=${toStr}&code=${codeFilter}`, { headers })
+        const backendUrl = (import.meta.env.VITE_BACKEND_URL || 'https://tatvarthstockwatch.onrender.com').replace(/\/$/, '')
+        const res = await fetch(`${backendUrl}/api/bse/insider/download?from=${encodeURIComponent(fromStr)}&to=${encodeURIComponent(toStr)}&code=${encodeURIComponent(codeFilter)}`, { headers })
 
         if (res.ok) {
           const blob = await res.blob()

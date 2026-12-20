@@ -94,6 +94,12 @@ async function loadAdminProfile(uid) {
 async function invalidateEntitlementCache(uid) {
   const cacheKey = `admin:entitlement:${uid}`;
   _memCache.delete(cacheKey);
+  try {
+    const { invalidateAuthApprovalCache } = require('./authenticateFirebase');
+    if (typeof invalidateAuthApprovalCache === 'function') {
+      invalidateAuthApprovalCache(uid);
+    }
+  } catch {}
   const redis = getRedis();
   if (redis) {
     try {

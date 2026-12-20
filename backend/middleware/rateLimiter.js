@@ -13,7 +13,8 @@ const _rlStore = new Map();
 const WINDOW_MS = 60_000; // 1 minute
 
 function getClientIdentifier(req) {
-  const ip = (req.headers['x-forwarded-for'] || req.socket?.remoteAddress || 'unknown').split(',')[0].trim();
+  // Use Express trust-proxy resolved IP (single proxy hop) rather than trusting spoofable client header lists
+  const ip = String(req.ip || req.socket?.remoteAddress || 'unknown').split(',')[0].trim();
   const uid = req.uid || req.user?.uid || 'anon';
   return `${ip}:${uid}`;
 }

@@ -1,8 +1,15 @@
 'use strict';
 
-const { verifyToken, SECURE_MODE } = require('../middleware/authenticateFirebase');
+const {
+  verifyToken,
+  verifyTokenAllowPending,
+  invalidateAuthApprovalCache,
+  SECURE_MODE,
+} = require('../middleware/authenticateFirebase');
 
 module.exports = {
   verifyToken,
+  verifyTokenAllowPending,
+  invalidateAuthApprovalCache,
   SECURE_MODE,
 };

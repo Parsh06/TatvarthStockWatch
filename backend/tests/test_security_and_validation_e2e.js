@@ -430,6 +430,176 @@ async function runTests() {
       pass('Path traversal patterns neutralized and excessive payloads (>100KB) rejected');
     }
 
+    // ── SUITE 11: Cron Auth Bypass Prevention & Plan Checkout Hardening ─────────
+    step('Cron Secret Constant-Time Enforcement & Plan Checkout Fraud Block');
+    {
+      const cronRouter = require('../routes/cronRoutes');
+      const planRoutesFactory = require('../routes/planRoutes');
+
+      const secApp = express();
+      secApp.use(express.json());
+      secApp.use('/api/cron', cronRouter);
+
+      const mockAuthUser = (req, res, next) => {
+        req.uid = `test_checkout_guard_${Date.now()}`;
+        req.user = { uid: req.uid, email: 'guard@stockwatch.dev' };
+        next();
+      };
+      secApp.use('/api/plans', planRoutesFactory(mockAuthUser));
+
+      const srv = http.createServer(secApp);
+      await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+      const p = srv.address().port;
+
+      const reqApi = (method, reqPath, body = null, headers = {}) => new Promise((resolve, reject) => {
+        const req = http.request({
+          hostname: '127.0.0.1',
+          port: p,
+          path: reqPath,
+          method,
+          headers: { 'Content-Type': 'application/json', ...headers },
+        }, (res) => {
+          let raw = '';
+          res.on('data', (c) => { raw += c; });
+          res.on('end', () => {
+            try { resolve({ status: res.statusCode, body: JSON.parse(raw) }); } catch { resolve({ status: res.statusCode, body: raw }); }
+          });
+        });
+        req.on('error', reject);
+        if (body) req.write(JSON.stringify(body));
+        req.end();
+      });
+
+      try {
+        // 11a: Spoofed x-vercel-cron header MUST be rejected with 401
+        const spoofRes = await reqApi('GET', '/api/cron/trigger', null, { 'x-vercel-cron': '1' });
+        assert.strictEqual(spoofRes.status, 401, 'Spoofed x-vercel-cron header must fail with HTTP 401');
+
+        // 11b: Self-activation via mock paymentMethod MUST be blocked with 403
+        const mockCheckoutRes = await reqApi('POST', '/api/plans/checkout', {
+          plan: 'premium',
+          billing: 'annual',
+          paymentMethod: 'mock',
+          paymentRef: 'HACKED12345',
+        });
+        assert.strictEqual(mockCheckoutRes.status, 403, 'Mock instant plan activation must be blocked with HTTP 403');
+        assert.strictEqual(mockCheckoutRes.body.code, 'PAYMENT_VERIFICATION_REQUIRED');
+
+        // 11c: Short/invalid UPI UTR MUST be rejected with 400
+        const badUpiRes = await reqApi('POST', '/api/plans/checkout', {
+          plan: 'pro',
+          billing: 'monthly',
+          paymentMethod: 'upi',
+          paymentRef: '123',
+        });
+        assert.strictEqual(badUpiRes.status, 400, 'Short UPI UTR must be rejected');
+
+        // 11d: Forged Razorpay signature MUST fail with 400
+        const prevRzpSecret = process.env.RAZORPAY_KEY_SECRET;
+        process.env.RAZORPAY_KEY_SECRET = 'test_rzp_secret_unit';
+        const badSigRes = await reqApi('POST', '/api/plans/verify-payment', {
+          razorpay_order_id: 'order_123',
+          razorpay_payment_id: 'pay_456',
+          razorpay_signature: '00000000000000000000000000000000',
+          plan: 'pro',
+          billing: 'monthly',
+        });
+        if (prevRzpSecret !== undefined) process.env.RAZORPAY_KEY_SECRET = prevRzpSecret;
+        else delete process.env.RAZORPAY_KEY_SECRET;
+        assert.strictEqual(badSigRes.status, 400, 'Forged Razorpay signature must be rejected');
+      } finally {
+        srv.close();
+      }
+
+      pass('Cron spoof header blocked (401); free/mock self-activation blocked (403); forged payment signature blocked (400)');
+    }
+
+    // ── SUITE 12: Approval Enforcement in verifyToken + Scraper Slug SSRF Guard ─
+    step('Approval Gate in verifyToken & Slug Traversal Guards');
+    {
+      const { db, admin } = require('../lib/firebaseAdmin');
+      const {
+        verifyToken,
+        verifyTokenAllowPending,
+        invalidateAuthApprovalCache,
+      } = require('../middleware/authenticateFirebase');
+      const { fetchOfsDetail } = require('../lib/ofsScraper');
+      const { fetchBidCategoryDetail } = require('../lib/corporateActionsScraper');
+
+      // Test slug traversal rejection
+      await assert.rejects(() => fetchOfsDetail('../../etc/passwd'), /Invalid OFS slug/);
+      await assert.rejects(() => fetchBidCategoryDetail('rights-issue', 'evil?redirect=1'), /Invalid issue slug/);
+
+      const tempUid = `test_sec_approval_${Date.now()}`;
+      const userRef = db.collection('users').doc(tempUid);
+      const authInstance = admin.auth();
+      const origVerifyIdToken = authInstance.verifyIdToken.bind(authInstance);
+
+      try {
+        // Patch verifyIdToken cleanly inside test process only to simulate real Firestore states
+        authInstance.verifyIdToken = async () => ({
+          uid: tempUid,
+          email: `${tempUid}@tatvarth.test`,
+          email_verified: true,
+        });
+
+        // Case 1: pending user -> verifyToken returns 403 ACCOUNT_PENDING_APPROVAL
+        await userRef.set({ role: 'user', approvalStatus: 'pending', disabled: false });
+        invalidateAuthApprovalCache(tempUid);
+
+        let pendingStatus = null;
+        let pendingBody = null;
+        await verifyToken(
+          { headers: { authorization: 'Bearer test_tok' } },
+          { status(c) { pendingStatus = c; return this; }, json(b) { pendingBody = b; return this; } },
+          () => { throw new Error('Pending user should not pass verifyToken'); }
+        );
+        assert.strictEqual(pendingStatus, 403);
+        assert.strictEqual(pendingBody?.code, 'ACCOUNT_PENDING_APPROVAL');
+
+        // Pending user IS permitted through verifyTokenAllowPending (for onboarding ping)
+        let allowPendingCalled = false;
+        await verifyTokenAllowPending(
+          { headers: { authorization: 'Bearer test_tok' } },
+          { status() { return this; }, json() { return this; } },
+          () => { allowPendingCalled = true; }
+        );
+        assert.strictEqual(allowPendingCalled, true);
+
+        // Case 2: approved user -> verifyToken calls next()
+        await userRef.set({ role: 'user', approvalStatus: 'approved', disabled: false });
+        invalidateAuthApprovalCache(tempUid);
+
+        let approvedCalled = false;
+        await verifyToken(
+          { headers: { authorization: 'Bearer test_tok' } },
+          { status(c) { throw new Error(`Approved user unexpectedly blocked with ${c}`); }, json() { return this; } },
+          () => { approvedCalled = true; }
+        );
+        assert.strictEqual(approvedCalled, true);
+      } finally {
+        authInstance.verifyIdToken = origVerifyIdToken;
+        invalidateAuthApprovalCache(tempUid);
+        await userRef.delete().catch(() => {});
+      }
+
+      pass('Pending users blocked from core APIs (403); approved users permitted; traversal slugs rejected');
+    }
+
+    // ── SUITE 13: Firestore Security Rules Lock Check & Vite Source Map Off ───
+    step('Firestore Rules Field Locks & Production Source Maps Disabled');
+    {
+      const fs = require('fs');
+      const path = require('path');
+      const rules = fs.readFileSync(path.resolve(__dirname, '../../firestore.rules'), 'utf8');
+      for (const field of ['approvalStatus', 'plan', 'planStatus', 'planExpiresAt', 'dailyAiUsage', 'pendingPlanRequest', 'approvedAt', 'approvedBy']) {
+        assert.ok(rules.includes(`'${field}'`), `firestore.rules must lock "${field}" against client self-modification`);
+      }
+      const viteCfg = fs.readFileSync(path.resolve(__dirname, '../../frontend/vite.config.js'), 'utf8');
+      assert.ok(/sourcemap:\s*false/.test(viteCfg), 'vite.config.js must keep build.sourcemap: false');
+      pass('firestore.rules locks all privilege/billing/quota fields; Vite source maps disabled');
+    }
+
     console.log('\n==================================================================');
     console.log(`  ALL ${passedTests}/${totalTests} SECURITY & VALIDATION TESTS PASSED PERFECTLY!`);
     console.log('==================================================================\n');

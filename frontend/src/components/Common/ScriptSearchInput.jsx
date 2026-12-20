@@ -10,8 +10,7 @@
 import { useState, useEffect, useRef, useId } from 'react'
 import { Search, X, Loader2 } from 'lucide-react'
 import clsx from 'clsx'
-
-const BACKEND_URL = import.meta.env.VITE_BACKEND_URL || ''
+import { apiClient } from '../../services/apiClient'
 
 function useDebounce(val, delay) {
   const [d, setD] = useState(val)
@@ -59,11 +58,7 @@ export default function ScriptSearchInput({ placeholder = 'Search company…', o
     const controller = new AbortController()
     setLoading(true)
     setErrored(false)
-    fetch(`${BACKEND_URL}/api/bse/search?q=${encodeURIComponent(debouncedQ)}`, { signal: controller.signal })
-      .then((r) => {
-        if (!r.ok) throw new Error('Search request failed')
-        return r.json()
-      })
+    apiClient(`/api/bse/search?q=${encodeURIComponent(debouncedQ)}`, { signal: controller.signal })
       .then((data) => {
         setSuggestions(Array.isArray(data) ? data.slice(0, 10) : [])
         setActiveIndex(-1)

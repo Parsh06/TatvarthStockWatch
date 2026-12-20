@@ -237,32 +237,10 @@ export default function WelcomePage() {
     setCheckoutSuccess(null)
   }
 
-  async function handleCompleteCheckout() {
+  function handleCompleteCheckout() {
     if (!checkoutModalPlan) return
-    setIsProcessingCheckout(true)
-
-    try {
-      const res = await apiClient.post('/api/plans/checkout', {
-        plan: checkoutModalPlan.id,
-        billing: billingCycle,
-        paymentMethod: 'mock', // Pre-connected readiness for Razorpay / UPI
-        paymentRef: `TSW-${Date.now().toString().slice(-6)}`,
-      })
-
-      if (res.success) {
-        setCheckoutSuccess(res)
-        toast.success(res.message || 'Plan activated successfully!')
-        if (refreshAdminProfile) {
-          await refreshAdminProfile()
-        }
-      } else {
-        toast.error(res.error || 'Checkout failed. Please try again.')
-      }
-    } catch (err) {
-      toast.error(err.message || 'Payment initiation failed')
-    } finally {
-      setIsProcessingCheckout(false)
-    }
+    setCheckoutModalPlan(null)
+    navigate('/plans')
   }
 
   return (
@@ -1018,7 +996,7 @@ export default function WelcomePage() {
                   <h3 className="text-2xl font-bold font-display text-textPrimary mb-1">
                     Upgrade to {checkoutModalPlan.name}
                   </h3>
-                  <p className="text-xs text-textMuted mb-6">Instant activation with 100% data safety guarantee.</p>
+                  <p className="text-xs text-textMuted mb-6">Verified checkout via Razorpay or UPI Reference (UTR) on Plans page.</p>
 
                   <div className="bg-surfaceHover/50 p-4 rounded-2xl border border-border space-y-3 mb-6">
                     <div className="flex justify-between text-sm">
@@ -1043,17 +1021,10 @@ export default function WelcomePage() {
                       disabled={isProcessingCheckout}
                       className="w-full py-3.5 rounded-xl bg-primary text-white font-bold text-sm shadow-md hover:bg-primaryHover transition-all flex items-center justify-center gap-2 disabled:opacity-50 border border-primary/30"
                     >
-                      {isProcessingCheckout ? (
-                        <>
-                          <RefreshCw className="w-4 h-4 animate-spin" />
-                          Processing Activation...
-                        </>
-                      ) : (
-                        <>
-                          Proceed with Payment & Activate
-                          <ArrowRight className="w-4 h-4" />
-                        </>
-                      )}
+                      <>
+                        Continue to Verified Checkout
+                        <ArrowRight className="w-4 h-4" />
+                      </>
                     </button>
 
                     <div className="text-center pt-2">

@@ -7,8 +7,8 @@ import { useNavigate } from 'react-router-dom'
 import { Search, X, Star, Building2, Clock, CornerDownLeft } from 'lucide-react'
 import clsx from 'clsx'
 import { useWatchlist } from '../../contexts/WatchlistContext'
+import { apiClient } from '../../services/apiClient'
 
-const BACKEND    = import.meta.env.VITE_BACKEND_URL || ''
 const RECENT_KEY = 'global_search_recent_v1'
 
 function useDebounce(v, d) {
@@ -109,8 +109,7 @@ export default function GlobalSearch({ open, onClose }) {
     if (!dq || dq.length < 2) { setBse([]); return }
     const controller = new AbortController()
     setBseL(true)
-    fetch(`${BACKEND}/api/bse/search?q=${encodeURIComponent(dq)}`, { signal: controller.signal })
-      .then(r => r.json())
+    apiClient(`/api/bse/search?q=${encodeURIComponent(dq)}`, { signal: controller.signal })
       .then(d => setBse(Array.isArray(d) ? d.slice(0, 6) : []))
       .catch((err) => { if (err.name !== 'AbortError') setBse([]) })
       .finally(() => setBseL(false))

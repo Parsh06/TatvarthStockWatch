@@ -172,9 +172,29 @@ module.exports = function (verifyToken) {
         .update(`${razorpay_order_id}|${razorpay_payment_id}`)
         .digest('hex');
 
-      if (generatedSignature !== razorpay_signature) {
+      const sigBufA = Buffer.from(String(generatedSignature), 'utf8');
+      const sigBufB = Buffer.from(String(razorpay_signature || ''), 'utf8');
+      if (sigBufA.length !== sigBufB.length || !crypto.timingSafeEqual(sigBufA, sigBufB)) {
         return res.status(400).json({ success: false, error: 'Payment signature verification failed' });
       }
+
+      // Guard against replay attacks reusing a previously redeemed Razorpay payment ID
+      const paymentLockRef = db.collection('used_payment_refs').doc(String(razorpay_payment_id).slice(0, 120));
+      const existingPayment = await paymentLockRef.get();
+      if (existingPayment.exists) {
+        return res.status(409).json({
+          success: false,
+          code: 'PAYMENT_ALREADY_REDEEMED',
+          error: 'This payment transaction has already been applied.',
+        });
+      }
+      await paymentLockRef.set({
+        uid: req.uid,
+        orderId: String(razorpay_order_id),
+        plan: targetPlan,
+        billing,
+        verifiedAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
 
       const uid = req.uid;
       const limitsMap = await getEffectivePlanLimits();
@@ -231,7 +251,7 @@ module.exports = function (verifyToken) {
     }
   });
 
-  // ── POST /api/plans/checkout (UPI & Fallback Direct Activation) ─────────────
+  // ── POST /api/plans/checkout (Manual UPI UTR Submission for Admin Review) ──
   router.post('/checkout', verifyToken, async (req, res) => {
     try {
       const { validatePlanCheckout } = require('../utils/validators');
@@ -246,55 +266,58 @@ module.exports = function (verifyToken) {
 
       const { plan: targetPlan, billing, paymentMethod, paymentRef } = validation.data;
 
+      // Never allow instant unverified self-activation via mock or unverified gateway hooks
+      if (paymentMethod !== 'upi') {
+        return res.status(403).json({
+          success: false,
+          code: 'PAYMENT_VERIFICATION_REQUIRED',
+          error: 'Direct plan activation is disabled. Complete verified Razorpay checkout or submit a UPI UTR reference for verification.',
+        });
+      }
+
+      if (!paymentRef || paymentRef.length < 8) {
+        return res.status(400).json({
+          success: false,
+          error: 'Please enter a valid UPI Transaction / UTR reference number (minimum 8 characters).',
+        });
+      }
+
       const uid = req.uid;
       const limitsMap = await getEffectivePlanLimits();
-      const durationMonths = billing === 'annual' ? 12 : 1;
       const price = billing === 'annual'
         ? limitsMap[targetPlan].priceAnnual
         : limitsMap[targetPlan].priceMonthly;
 
-      // Instant Activation (Sandbox / Mock / UPI Gateway hook)
-      const now = new Date();
-      const expiresAt = new Date();
-      expiresAt.setMonth(expiresAt.getMonth() + durationMonths);
-
-      const userRef = db.collection('users').doc(uid);
-      const updateData = {
+      const requestPayload = {
         plan: targetPlan,
-        planStatus: 'active',
-        planStartedAt: admin.firestore.FieldValue.serverTimestamp(),
-        planExpiresAt: admin.firestore.Timestamp.fromDate(expiresAt),
-        planBilling: billing,
-        planAmountPaid: price,
-        planPaymentMethod: paymentMethod,
-        planPaymentRef: paymentRef || `TSW-${Date.now().toString().slice(-6)}`,
-        planHistory: admin.firestore.FieldValue.arrayUnion({
-          plan: targetPlan,
-          action: 'CHECKOUT_ACTIVATION',
-          billing,
-          amount: price,
-          paymentMethod,
-          paymentRef: paymentRef || `TSW-${Date.now().toString().slice(-6)}`,
-          timestamp: now.toISOString(),
-          durationMonths,
-        }),
+        billing,
+        amount: price,
+        paymentMethod: 'upi',
+        paymentRef,
+        status: 'pending_verification',
+        requestedAt: new Date().toISOString(),
       };
 
-      await userRef.set(updateData, { merge: true });
-
-      // Invalidate Redis entitlement cache if available
-      try {
-        const { invalidateEntitlementCache } = require('../middleware/requireAdmin');
-        if (invalidateEntitlementCache) await invalidateEntitlementCache(uid);
-      } catch {}
+      const userRef = db.collection('users').doc(uid);
+      await userRef.set({
+        pendingPlanRequest: requestPayload,
+        planHistory: admin.firestore.FieldValue.arrayUnion({
+          plan: targetPlan,
+          action: 'UPI_UPGRADE_REQUESTED',
+          billing,
+          amount: price,
+          paymentMethod: 'upi',
+          paymentRef,
+          timestamp: requestPayload.requestedAt,
+        }),
+      }, { merge: true });
 
       return res.json({
         success: true,
-        activated: true,
+        activated: false,
+        pendingVerification: true,
         plan: targetPlan,
-        planStatus: 'active',
-        planExpiresAt: expiresAt.toISOString(),
-        message: `Congratulations! Your ${targetPlan.toUpperCase()} plan is now active. All features have been unlocked.`,
+        message: 'UPI payment reference submitted! An administrator will verify your UTR and activate your plan shortly.',
       });
     } catch (err) {
       console.error('[Plan Checkout Error]', err);

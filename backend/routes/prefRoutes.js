@@ -5,6 +5,33 @@ const router = express.Router();
 const { verifyToken } = require('../lib/authMiddleware');
 const prefsStore = require('../lib/prefsStore');
 
+const ALLOWED_PREF_KEYS = new Set([
+  'telegramEnabled',
+  'telegramChatId',
+  'inAppEnabled',
+  'pushEnabled',
+  'frequency',
+  'notifyWatchlist',
+  'notifyAllAnnouncements',
+  'notifyIpoAllotment',
+  'notifyIpoClosing',
+  'notifyFiiDii',
+  'blockedCategories',
+  'blockedSubcategories',
+  'theme',
+]);
+
+function pickSafePrefs(input = {}) {
+  const safe = {};
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return safe;
+  for (const key of ALLOWED_PREF_KEYS) {
+    if (Object.prototype.hasOwnProperty.call(input, key)) {
+      safe[key] = input[key];
+    }
+  }
+  return safe;
+}
+
 /**
  * GET /api/prefs
  * Get user preferences.
@@ -24,7 +51,8 @@ router.get('/', verifyToken, async (req, res) => {
  */
 router.post('/', verifyToken, async (req, res) => {
   try {
-    const saved = await prefsStore.savePrefs(req.uid, req.body);
+    const safePrefs = pickSafePrefs(req.body);
+    const saved = await prefsStore.savePrefs(req.uid, safePrefs);
     res.json(saved);
   } catch (e) {
     res.status(500).json({ error: e.message });
@@ -38,7 +66,8 @@ router.post('/', verifyToken, async (req, res) => {
 router.patch('/', verifyToken, async (req, res) => {
   try {
     const existing = await prefsStore.getPrefs(req.uid);
-    const updated = await prefsStore.savePrefs(req.uid, { ...existing, ...req.body });
+    const safePrefs = pickSafePrefs(req.body);
+    const updated = await prefsStore.savePrefs(req.uid, { ...existing, ...safePrefs });
     res.json(updated);
   } catch (e) {
     res.status(500).json({ error: e.message });
