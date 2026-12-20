@@ -7,7 +7,7 @@ const { wipeAllCheckHistory } = require('../lib/ipoCheckHistoryStore');
 const { getIposClosingToday } = require('./ipoService');
 const { fetchAllBSEAnnouncements, clearKnownBseAnnouncementIds } = require('../lib/bseScraper');
 const { fetchAllNSEAnnouncements } = require('../lib/nseScraper');
-const { saveAnnouncements } = require('../lib/announcementStore');
+const { saveAnnouncements, clearSavedAnnouncementIds } = require('../lib/announcementStore');
 const { processNewAnnouncements, processNewIpos } = require('../lib/notificationEngine');
 const { scrapeKfinCompanies } = require('../lib/ipoScraper');
 const { saveIpoSymbols, reconcileMissingIpos } = require('../lib/ipoStore');
@@ -88,6 +88,7 @@ async function performMidnightWipeIfNeeded() {
 
       setAnnouncementsMemoryCache([]);
       clearKnownBseAnnouncementIds();
+      clearSavedAnnouncementIds();
       _lastRegistrarCheckTime = 0;
       _lastFiiDiiSyncedDate = '';
       _lastFiiDiiNotifiedDate = '';
@@ -411,13 +412,37 @@ async function runGlobalCronTick(options = {}) {
     console.log(`[Global Cron] Saved ${savedCount} new announcements`);
   }
 
-  // Update in-memory cache
+  // Update in-memory cache immediately
   setAnnouncementsMemoryCache(allFetched.slice(0, 1000));
 
-  // 3. Process new announcements through notification engine
-  const engineStats = newAnnouncements.length > 0
-    ? await processNewAnnouncements(newAnnouncements)
-    : { newAnnouncements: 0 };
+  // 3. Dispatch notifications AND immediate dashboard cron_status signal concurrently in milliseconds
+  let engineStats = { newAnnouncements: 0 };
+  let immediateMetaUpdated = false;
+
+  if (newAnnouncements.length > 0) {
+    const pushNotifyPromise = processNewAnnouncements(newAnnouncements);
+    const immediateMetaPromise = (async () => {
+      try {
+        const admin = require('firebase-admin');
+        const db = admin.firestore();
+        await db.collection('system_meta').doc('cron_status').set({
+          lastRun: heavyScrapeIso,
+          lastHeavyScrapeAt: heavyScrapeIso,
+          marketCadence: cadence.window,
+          fetchedBSE: bseAll.length,
+          fetchedNSE: nseAll.length,
+          newAnnouncements: newAnnouncements.length,
+        }, { merge: true });
+        _lastFirestoreMetaUpdateTime = Date.now();
+        immediateMetaUpdated = true;
+      } catch (metaErr) {
+        console.warn('[Global Cron] Immediate meta wakeup failed:', metaErr.message);
+      }
+    })();
+
+    const [statsRes] = await Promise.all([pushNotifyPromise, immediateMetaPromise]);
+    engineStats = statsRes || engineStats;
+  }
 
   // 4 & 6. IPO Allotment Symbol Discovery & Alert Pipeline
   let ipoStats = { newIpos: 0 };
@@ -521,15 +546,15 @@ async function runGlobalCronTick(options = {}) {
   // High-Efficiency Event-Driven Sync:
   // Write immediately if new announcements/IPOs/wipes occurred OR force requested.
   // When idle (0 new items), throttle writes to once every 15 minutes to save ~1,300 redundant Cloud roundtrips per day.
-  const hasNewData = Boolean(
-    newAnnouncements.length > 0 ||
+  const hasOtherNewData = Boolean(
     (ipoStats && ipoStats.newIpos > 0) ||
     (ipoClosingTickStats && ipoClosingTickStats.dispatched) ||
     (wipeResult && wipeResult.wiped) ||
     options.force
   );
+  const hasNewData = Boolean(newAnnouncements.length > 0 || hasOtherNewData);
   const timeSinceLastMeta = Date.now() - _lastFirestoreMetaUpdateTime;
-  const shouldUpdateFirestore = hasNewData || timeSinceLastMeta >= FIRESTORE_META_IDLE_THROTTLE_MS;
+  const shouldUpdateFirestore = (!immediateMetaUpdated && hasNewData) || hasOtherNewData || timeSinceLastMeta >= FIRESTORE_META_IDLE_THROTTLE_MS;
 
   if (shouldUpdateFirestore) {
     try {
@@ -556,6 +581,8 @@ async function runGlobalCronTick(options = {}) {
     } catch (metaErr) {
       console.error('[Global Cron] Meta update failed:', metaErr.message);
     }
+  } else if (immediateMetaUpdated) {
+    console.log(`[Global Cron] Immediate meta wakeup completed alongside notifications (${newAnnouncements.length} new filings, ${engineStats.durationMs || 0}ms).`);
   } else {
     const minsSince = Math.floor(timeSinceLastMeta / 60000);
     console.log(`[Global Cron] Idle tick (0 new items). Firestore write skipped (${minsSince}m/15m).`);

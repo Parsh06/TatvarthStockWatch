@@ -311,76 +311,91 @@ async function processInvertedAnnouncements({ newAnnouncements, classified, stat
     return prefs;
   }
 
-  // 2. Iterate per announcement and evaluate filters ONLY for targeted users of THAT announcement
+  // 2. Warm unique users' preferences in parallel (eliminates sequential Firestore/Redis latency)
+  await Promise.all(Array.from(uniqueUsersEvaluated).map((uid) => getPrefsCached(uid)));
+
+  // 3. Evaluate filters & acquire dedup locks concurrently per (announcement, target user)
+  const evalTasks = [];
   for (const { announcement: ann, classification } of classified) {
     const annId = getStableAnnouncementId(ann);
     if (!annId) continue;
 
     const targetUids = recipientsMap.get(annId) || new Set();
-
     for (const uid of targetUids) {
-      const prefs = await getPrefsCached(uid);
-      if (!prefs) continue;
+      evalTasks.push(
+        (async () => {
+          const prefs = await getPrefsCached(uid);
+          if (!prefs) return;
 
-      // Onboarding timestamp safeguard: Do NOT notify users for announcements published before registration
-      if (prefs.userCreatedAtMs && prefs.userCreatedAtMs > 0) {
-        const annTimeMs = new Date(ann.announcementDate || ann.savedAt || ann.createdAt || Date.now()).getTime();
-        if (prefs.userCreatedAtMs > (annTimeMs + 5 * 60 * 1000)) {
-          continue;
-        }
-      }
-
-      // ── Push Channel Evaluation ─────────────────────────────────────────
-      const pushDecision = evaluateNotificationFilter({
-        announcement: ann,
-        classification,
-        preferences: prefs,
-        channel: 'push',
-      });
-
-      if (pushDecision.shouldNotify) {
-        // Multi-tier atomic deduplication: Redis fast lock + MongoDB persistent lock
-        const acquired = await redisNotifStore.acquireDedupLock(annId, uid, 'PUSH', 86400);
-        if (acquired) {
-          let mongoAcquired = true;
-          try {
-            mongoAcquired = await acquireDedupLock(db, uid, ann);
-          } catch (mongoErr) {
-            if (mongoErr.code === 11000) mongoAcquired = false;
-          }
-
-          if (mongoAcquired) {
-            toDispatchPush.push({ uid, announcement: ann });
-          } else {
-            stats.alreadySent++;
-          }
-        } else {
-          stats.alreadySent++;
-        }
-      } else {
-        stats.categoryBlocked++;
-      }
-
-      // ── Telegram Channel Evaluation ─────────────────────────────────────
-      if (prefs.telegramEnabled !== false) {
-        const targetChat = prefs.telegramChatId || process.env.TELEGRAM_CHAT_ID;
-        if (isTelegramOk(targetChat)) {
-          const tgDecision = evaluateNotificationFilter({
-            announcement: ann,
-            classification,
-            preferences: prefs,
-            channel: 'telegram',
-          });
-
-          if (tgDecision.shouldNotify) {
-            const acquiredTg = await redisNotifStore.acquireDedupLock(annId, uid, 'TELEGRAM', 86400);
-            if (acquiredTg) {
-              toDispatchTelegram.push({ uid, targetChat, announcement: ann });
+          // Onboarding timestamp safeguard: Do NOT notify users for announcements published before registration
+          if (prefs.userCreatedAtMs && prefs.userCreatedAtMs > 0) {
+            const annTimeMs = new Date(ann.announcementDate || ann.savedAt || ann.createdAt || Date.now()).getTime();
+            if (prefs.userCreatedAtMs > (annTimeMs + 5 * 60 * 1000)) {
+              return;
             }
           }
-        }
-      }
+
+          const checkPush = async () => {
+            const pushDecision = evaluateNotificationFilter({
+              announcement: ann,
+              classification,
+              preferences: prefs,
+              channel: 'push',
+            });
+
+            if (!pushDecision.shouldNotify) {
+              stats.categoryBlocked++;
+              return;
+            }
+
+            const acquired = await redisNotifStore.acquireDedupLock(annId, uid, 'PUSH', 86400);
+            if (!acquired) {
+              stats.alreadySent++;
+              return;
+            }
+
+            let mongoAcquired = true;
+            try {
+              mongoAcquired = await acquireDedupLock(db, uid, ann);
+            } catch (mongoErr) {
+              if (mongoErr.code === 11000) mongoAcquired = false;
+            }
+
+            if (mongoAcquired) {
+              toDispatchPush.push({ uid, announcement: ann });
+            } else {
+              stats.alreadySent++;
+            }
+          };
+
+          const checkTelegram = async () => {
+            if (prefs.telegramEnabled === false) return;
+            const targetChat = prefs.telegramChatId || process.env.TELEGRAM_CHAT_ID;
+            if (!isTelegramOk(targetChat)) return;
+
+            const tgDecision = evaluateNotificationFilter({
+              announcement: ann,
+              classification,
+              preferences: prefs,
+              channel: 'telegram',
+            });
+
+            if (tgDecision.shouldNotify) {
+              const acquiredTg = await redisNotifStore.acquireDedupLock(annId, uid, 'TELEGRAM', 86400);
+              if (acquiredTg) {
+                toDispatchTelegram.push({ uid, targetChat, announcement: ann });
+              }
+            }
+          };
+
+          await Promise.all([checkPush(), checkTelegram()]);
+        })()
+      );
     }
+  }
+
+  if (evalTasks.length > 0) {
+    await Promise.all(evalTasks);
   }
 
   stats.queued = toDispatchPush.length + toDispatchTelegram.length;
@@ -390,29 +405,43 @@ async function processInvertedAnnouncements({ newAnnouncements, classified, stat
     return stats;
   }
 
-  // 3. Dispatch Web Push with bounded concurrency
+  // 4. Dispatch Web Push & Telegram in parallel immediately
+  const dispatchTasks = [];
+
   if (toDispatchPush.length > 0) {
-    const dispatchRes = await dispatchPushBatch(toDispatchPush);
-    stats.pushSent = dispatchRes.sent;
-    stats.failed += dispatchRes.failed;
+    dispatchTasks.push(
+      dispatchPushBatch(toDispatchPush).then((dispatchRes) => {
+        stats.pushSent = dispatchRes.sent;
+        stats.failed += dispatchRes.failed;
+      })
+    );
   }
 
-  // 4. Dispatch Telegram with rate limiting
   if (toDispatchTelegram.length > 0) {
-    for (const item of toDispatchTelegram) {
-      try {
-        const tgRes = await sendTelegramAlert([item.announcement], item.targetChat);
-        if (tgRes.sent) {
-          stats.telegramSent++;
-        } else {
-          stats.failed++;
+    dispatchTasks.push(
+      (async () => {
+        for (const item of toDispatchTelegram) {
+          try {
+            const tgRes = await sendTelegramAlert([item.announcement], item.targetChat);
+            if (tgRes.sent) {
+              stats.telegramSent++;
+            } else {
+              stats.failed++;
+            }
+            if (toDispatchTelegram.length > 1) {
+              await _delay(TELEGRAM_DELAY_MS);
+            }
+          } catch (err) {
+            console.error(`[NotifEngine:${runId}] Telegram dispatch error:`, err.message);
+            stats.failed++;
+          }
         }
-        await _delay(TELEGRAM_DELAY_MS);
-      } catch (err) {
-        console.error(`[NotifEngine:${runId}] Telegram dispatch error:`, err.message);
-        stats.failed++;
-      }
-    }
+      })()
+    );
+  }
+
+  if (dispatchTasks.length > 0) {
+    await Promise.all(dispatchTasks);
   }
 
   stats.durationMs = Date.now() - startTime;

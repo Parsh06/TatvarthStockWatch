@@ -343,7 +343,7 @@ function computeBaseMarketCadence(date = new Date()) {
       window: 'CORE_TRADING_HOURS',
       isWeekend: false,
       minIntervalMinutes: 0,
-      description: 'Weekday Core Trading (08:30 - 16:00 IST): 30-second ultra-high-frequency polling',
+      description: 'Weekday Core Trading (08:30 - 16:00 IST): 20-second ultra-low-latency polling',
     };
   }
 

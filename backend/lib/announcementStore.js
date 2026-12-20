@@ -34,9 +34,29 @@ function getStoredISTTimestamp(date = new Date()) {
   };
 }
 
+// In-memory bounded Set of announcement IDs already confirmed saved in MongoDB today.
+// Avoids querying MongoDB on every 20s idle market tick when all Page-1 announcements are known.
+const _savedAnnouncementIds = new Set();
+const MAX_SAVED_IDS = 5000;
+
+function recordSavedAnnouncementIds(ids) {
+  for (const id of ids) {
+    if (id) _savedAnnouncementIds.add(String(id));
+  }
+  if (_savedAnnouncementIds.size > MAX_SAVED_IDS) {
+    const arr = Array.from(_savedAnnouncementIds);
+    _savedAnnouncementIds.clear();
+    arr.slice(arr.length - 2500).forEach((id) => _savedAnnouncementIds.add(id));
+  }
+}
+
+function clearSavedAnnouncementIds() {
+  _savedAnnouncementIds.clear();
+}
+
 /**
  * Save an array of normalized announcements to MongoDB.
- * Only returns documents that did not already exist.
+ * Only queries & writes documents not yet saved in memory/MongoDB.
  *
  * @param {object[]} announcements  - Normalized announcement objects (must have `.id`)
  * @returns {Promise<{ saved: number, skipped: number, newAnnouncements: object[] }>}
@@ -46,19 +66,39 @@ async function saveAnnouncements(announcements) {
     return { saved: 0, skipped: 0, newAnnouncements: [] };
   }
 
+  // Fast in-memory dedup across batch and already-saved IDs (zero DB cost on idle ticks)
+  const uniqueBatch = [];
+  const batchSeen = new Set();
+  for (const ann of announcements) {
+    const id = String(ann.id);
+    if (!batchSeen.has(id)) {
+      batchSeen.add(id);
+      uniqueBatch.push(ann);
+    }
+  }
+
+  const candidates = uniqueBatch.filter((a) => !_savedAnnouncementIds.has(String(a.id)));
+  if (candidates.length === 0) {
+    return { saved: 0, skipped: announcements.length, newAnnouncements: [] };
+  }
+
   const db = await getDb();
   const collection = db.collection('announcements');
 
-  // 1. Find which IDs already exist
-  const ids = announcements.map((a) => String(a.id));
-  const existingDocs = await collection.find({ _id: { $in: ids } }, { projection: { _id: 1 } }).toArray();
-  const existingIds = new Set(existingDocs.map(d => String(d._id)));
+  // 1. Check only unseen candidate IDs against MongoDB
+  const candidateIds = candidates.map((a) => String(a.id));
+  const existingDocs = await collection.find({ _id: { $in: candidateIds } }, { projection: { _id: 1 } }).toArray();
+  const existingIds = new Set(existingDocs.map((d) => String(d._id)));
+  if (existingIds.size > 0) {
+    recordSavedAnnouncementIds(existingIds);
+  }
 
   // 2. Filter to only the truly new ones
-  const newAnnouncements = announcements.filter((a) => !existingIds.has(String(a.id)));
+  const newAnnouncements = candidates.filter((a) => !existingIds.has(String(a.id)));
+  const totalSkipped = announcements.length - newAnnouncements.length;
 
   if (newAnnouncements.length === 0) {
-    return { saved: 0, skipped: announcements.length, newAnnouncements: [] };
+    return { saved: 0, skipped: totalSkipped, newAnnouncements: [] };
   }
 
   // 3. Bulk write new announcements with exact storage time (including seconds in IST)
@@ -93,11 +133,12 @@ async function saveAnnouncements(announcements) {
 
   try {
     await collection.bulkWrite(operations, { ordered: false });
-    console.log(`[AnnouncementStore] Saved ${newAnnouncements.length} new, skipped ${existingIds.size} existing`);
-    return { saved: newAnnouncements.length, skipped: existingIds.size, newAnnouncements };
+    recordSavedAnnouncementIds(newAnnouncements.map((a) => a.id));
+    console.log(`[AnnouncementStore] Saved ${newAnnouncements.length} new, skipped ${totalSkipped} existing`);
+    return { saved: newAnnouncements.length, skipped: totalSkipped, newAnnouncements };
   } catch (err) {
     console.error('[AnnouncementStore] batch write error:', err.message);
-    return { saved: 0, skipped: existingIds.size, newAnnouncements: [] };
+    return { saved: 0, skipped: totalSkipped, newAnnouncements: [] };
   }
 }
 
@@ -228,4 +269,9 @@ async function getAnnouncementsForScripts(scriptCodes, sinceDate) {
   }
 }
 
-module.exports = { saveAnnouncements, getAnnouncements, getAnnouncementsForScripts };
+module.exports = {
+  saveAnnouncements,
+  getAnnouncements,
+  getAnnouncementsForScripts,
+  clearSavedAnnouncementIds,
+};

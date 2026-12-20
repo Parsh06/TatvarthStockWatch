@@ -144,13 +144,25 @@ async function runTests() {
     clearKnownBseAnnouncementIds();
     assert.strictEqual(getKnownBseIdsCount(), 0, 'Known cache should be 0 after clear');
 
-    // Verify clear helper works
+    // Verify clear helper & announcementStore zero-DB fast path
     const countAfterClear = getKnownBseIdsCount();
-    const test3Ok = countAfterClear === 0;
+    const { saveAnnouncements, clearSavedAnnouncementIds } = require('../lib/announcementStore');
+    const { getDb } = require('../lib/mongoClient');
+    const db = await getDb();
+    clearSavedAnnouncementIds();
+    const synthId = `test_fast_store_${Date.now()}`;
+    const firstSave = await saveAnnouncements([{ id: synthId, scriptCode: '500325', scriptName: 'Reliance Industries', subject: 'Test Filing', exchange: 'BSE' }]);
+    const secondStart = Date.now();
+    const secondSave = await saveAnnouncements([{ id: synthId, scriptCode: '500325', scriptName: 'Reliance Industries', subject: 'Test Filing', exchange: 'BSE' }]);
+    const secondElapsed = Date.now() - secondStart;
+    await db.collection('announcements').deleteOne({ _id: synthId });
+    clearSavedAnnouncementIds();
+
+    const test3Ok = countAfterClear === 0 && firstSave.saved === 1 && secondSave.saved === 0 && secondSave.skipped === 1;
     report(
-      'BSE Incremental Diff Cache',
+      'BSE Incremental Diff & Zero-DB Store Cache',
       test3Ok,
-      `Memory cache cleared cleanly (count=${countAfterClear})`
+      `Clear=0, Save1=${firstSave.saved}, Save2Skip=${secondSave.skipped} in ${secondElapsed}ms`
     );
   } catch (err) {
     report('BSE Incremental Diff Cache', false, err.message);
