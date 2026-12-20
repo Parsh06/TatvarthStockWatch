@@ -496,16 +496,18 @@ async function runTests() {
 
       // Clean synthetic audit log rows generated during this test run
       const testAuditSnap = await db.collection('admin_audit_log')
-        .where('timestamp', '>=', admin.firestore.Timestamp.fromDate(testStartTime))
+        .where('timestamp', '>=', admin.firestore.Timestamp.fromDate(new Date(testStartTime.getTime() - 10000)))
         .get()
         .catch(() => ({ docs: [] }));
       const batchDeletes = testAuditSnap.docs
         .filter(d => {
           const data = d.data();
           const t = data.targetUid || '';
+          const payloadStr = JSON.stringify(data.payload || {});
           return data.actorUid === ADMIN_UID && (
             t === CTRL_USER_UID ||
-            t === delUserUid ||
+            (delUserUid && t === delUserUid) ||
+            payloadStr.includes(String(TS)) ||
             t === 'system'
           );
         })
