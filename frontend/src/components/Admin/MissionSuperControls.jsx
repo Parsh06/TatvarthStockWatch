@@ -390,8 +390,8 @@ export default function MissionSuperControls({ canWrite, onAuditChange }) {
 
             {/* Plan Pricing & Quotas Table */}
             <div className="overflow-x-auto border border-border rounded-2xl">
-              <table className="w-full text-left text-xs">
-                <thead className="bg-surface/80 text-[11px] uppercase tracking-wider text-textMuted border-b border-border">
+              <table className="w-full text-left text-xs border-collapse">
+                <thead className="bg-slate-100 dark:bg-[#16161D] text-[11px] uppercase tracking-wider text-slate-600 dark:text-zinc-400 border-b border-slate-200 dark:border-zinc-800">
                   <tr>
                     <th className="px-4 py-2.5">Metric / Quota</th>
                     <th className="px-4 py-2.5">Basic (Free)</th>
@@ -401,7 +401,7 @@ export default function MissionSuperControls({ canWrite, onAuditChange }) {
                 </thead>
                 <tbody className="divide-y divide-border/30">
                   {PLAN_FIELD_DEFS.map(({ key, label }) => (
-                    <tr key={key} className="hover:bg-white/[0.02]">
+                    <tr key={key} className="hover:bg-slate-50 dark:hover:bg-[#18181F] transition-colors">
                       <td className="px-4 py-2 font-semibold text-textPrimary">{label}</td>
                       {['basic', 'pro', 'premium'].map(tier => (
                         <td key={tier} className="px-4 py-1.5">
@@ -417,7 +417,7 @@ export default function MissionSuperControls({ canWrite, onAuditChange }) {
                     </tr>
                   ))}
                   {['canExport', 'canUseRadar', 'priorityPush'].map(boolKey => (
-                    <tr key={boolKey} className="hover:bg-white/[0.02]">
+                    <tr key={boolKey} className="hover:bg-slate-50 dark:hover:bg-[#18181F] transition-colors">
                       <td className="px-4 py-2 font-semibold text-textPrimary capitalize">{boolKey}</td>
                       {['basic', 'pro', 'premium'].map(tier => (
                         <td key={tier} className="px-4 py-2">
@@ -535,8 +535,8 @@ export default function MissionSuperControls({ canWrite, onAuditChange }) {
           <p className="text-xs text-textMuted text-center py-6">No public baskets created yet</p>
         ) : (
           <div className="overflow-x-auto max-h-72 border border-border rounded-2xl">
-            <table className="w-full text-left text-xs">
-              <thead className="bg-surface/80 text-[11px] uppercase tracking-wider text-textMuted border-b border-border sticky top-0">
+            <table className="w-full text-left text-xs border-collapse">
+              <thead className="bg-slate-100 dark:bg-[#16161D] text-[11px] uppercase tracking-wider text-slate-600 dark:text-zinc-400 border-b border-slate-200 dark:border-zinc-800 sticky top-0 z-10">
                 <tr>
                   <th className="px-4 py-2.5">Title & Slug</th>
                   <th className="px-4 py-2.5">Creator</th>
@@ -547,7 +547,7 @@ export default function MissionSuperControls({ canWrite, onAuditChange }) {
               </thead>
               <tbody className="divide-y divide-border/20">
                 {baskets.map(b => (
-                  <tr key={b.slug} className="hover:bg-white/[0.02]">
+                  <tr key={b.slug} className="hover:bg-slate-50 dark:hover:bg-[#18181F] transition-colors">
                     <td className="px-4 py-2.5">
                       <p className="font-semibold text-textPrimary">{b.title}</p>
                       <a

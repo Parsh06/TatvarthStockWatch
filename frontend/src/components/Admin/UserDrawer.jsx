@@ -1,14 +1,17 @@
-import { useState, useEffect, useCallback } from 'react'
-import { motion, AnimatePresence } from 'framer-motion'
+import { useState, useEffect, useCallback, useRef } from 'react'
+import { createPortal } from 'react-dom'
+import { motion } from 'framer-motion'
 import {
   X, Star, Bell, Smartphone, Tag, Loader2, Trash2, RefreshCw,
   CheckCircle2, UserCheck, ShieldAlert, Crown, Sparkles, Send,
-  SlidersHorizontal, Users, AlertTriangle
+  SlidersHorizontal, Users, AlertTriangle, Receipt, Calendar, ShieldCheck,
+  Edit3
 } from 'lucide-react'
 import { apiClient } from '../../services/apiClient'
 import { useAdminAuth } from '../../hooks/useAdminAuth'
 import RejectUserModal from './RejectUserModal'
 import PlanEditModal from './PlanEditModal'
+import RoleEditModal from './RoleEditModal'
 import clsx from 'clsx'
 import toast from 'react-hot-toast'
 
@@ -19,6 +22,7 @@ function WatchlistSubPanel({ uid, canWrite, onDelete }) {
 
   useEffect(() => {
     let mounted = true
+    setLoading(true)
     apiClient(`/api/admin/users/${uid}/watchlist`)
       .then(d => { if (mounted) setItems(d.watchlist || []) })
       .catch(() => {})
@@ -26,39 +30,74 @@ function WatchlistSubPanel({ uid, canWrite, onDelete }) {
     return () => { mounted = false }
   }, [uid])
 
-  if (loading) return <div className="flex justify-center py-6"><Loader2 className="w-5 h-5 animate-spin text-primary" /></div>
-  if (!items.length) return <p className="text-sm text-textMuted text-center py-6">No watchlist entries</p>
+  if (loading) {
+    return (
+      <div className="flex flex-col items-center justify-center py-10 text-textMuted gap-2">
+        <Loader2 className="w-5 h-5 animate-spin text-primary" />
+        <span className="text-xs">Loading watchlist scripts…</span>
+      </div>
+    )
+  }
+
+  if (!items.length) {
+    return (
+      <div className="rounded-xl border border-dashed border-slate-200 dark:border-zinc-800 p-8 text-center">
+        <Star className="w-6 h-6 text-textMuted/40 mx-auto mb-2" />
+        <p className="text-sm font-medium text-textPrimary">No watchlist scripts</p>
+        <p className="text-xs text-textMuted mt-0.5">This user hasn&apos;t added any BSE/NSE stocks yet.</p>
+      </div>
+    )
+  }
 
   return (
-    <div className="space-y-2 max-h-72 overflow-y-auto scrollbar-hide">
-      {items.map(item => (
-        <div key={item.id} className="flex items-center gap-3 px-3 py-2.5 rounded-xl bg-surface border border-border group">
-          <Star className="w-3.5 h-3.5 text-warning flex-shrink-0" />
-          <div className="flex-1 min-w-0">
-            <p className="text-sm font-semibold text-textPrimary truncate">{item.scriptName || 'Unknown'}</p>
-            <p className="text-xs text-textMuted">{item.ltdCode || item.bseCode || item.nseSymbol || '—'} · {item.exchange || '—'}</p>
+    <div className="space-y-2.5">
+      {items.map(item => {
+        const exchange = item.exchange || 'BOTH'
+        const code = item.ltdCode || item.bseCode || item.nseSymbol || '—'
+        return (
+          <div
+            key={item.id}
+            className="flex items-center justify-between gap-3 px-4 py-3 rounded-xl bg-slate-50 dark:bg-[#18181F] border border-slate-200 dark:border-zinc-800 hover:border-slate-300 dark:hover:border-zinc-700 transition-colors group"
+          >
+            <div className="flex items-center gap-3 min-w-0">
+              <span className={clsx(
+                'px-2 py-0.5 rounded-md font-mono text-[10px] font-bold border shrink-0 uppercase',
+                exchange === 'NSE'
+                  ? 'bg-blue-50 text-blue-700 border-blue-200 dark:bg-primary/15 dark:text-blue-400 dark:border-primary/30'
+                  : exchange === 'BSE'
+                  ? 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-500/15 dark:text-amber-400 dark:border-amber-500/30'
+                  : 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-400 dark:border-emerald-500/30'
+              )}>
+                {exchange}
+              </span>
+              <div className="min-w-0">
+                <p className="text-sm font-semibold text-textPrimary truncate">{item.scriptName || 'Unknown'}</p>
+                <p className="text-xs font-mono text-textMuted truncate">{code}</p>
+              </div>
+            </div>
+            {canWrite && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (window.confirm(`Remove "${item.scriptName}" from this user's watchlist?`)) {
+                    apiClient(`/api/admin/users/${uid}/watchlist/${item.id}`, { method: 'DELETE' })
+                      .then(() => {
+                        setItems(prev => prev.filter(i => i.id !== item.id))
+                        toast.success('Watchlist entry removed')
+                        onDelete?.()
+                      })
+                      .catch(e => toast.error(e.message || 'Failed to delete'))
+                  }
+                }}
+                className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded-lg text-textMuted sm:opacity-60 sm:group-hover:opacity-100 hover:text-danger hover:bg-danger/10 transition-all shrink-0"
+                title="Remove entry"
+              >
+                <Trash2 className="w-4 h-4" />
+              </button>
+            )}
           </div>
-          {canWrite && (
-            <button
-              onClick={() => {
-                if (window.confirm(`Remove "${item.scriptName}" from this user's watchlist?`)) {
-                  apiClient(`/api/admin/users/${uid}/watchlist/${item.id}`, { method: 'DELETE' })
-                    .then(() => {
-                      setItems(prev => prev.filter(i => i.id !== item.id))
-                      toast.success('Watchlist entry removed')
-                      onDelete?.()
-                    })
-                    .catch(e => toast.error(e.message || 'Failed to delete'))
-                }
-              }}
-              className="opacity-0 group-hover:opacity-100 p-1.5 rounded-lg text-textMuted hover:text-danger hover:bg-danger/10 transition-all"
-              title="Remove entry"
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-            </button>
-          )}
-        </div>
-      ))}
+        )
+      })}
     </div>
   )
 }
@@ -70,6 +109,7 @@ function DevicesSubPanel({ uid, canWrite }) {
 
   useEffect(() => {
     let mounted = true
+    setLoading(true)
     apiClient(`/api/admin/users/${uid}/devices`)
       .then(d => { if (mounted) setDevices(d.devices || []) })
       .catch(() => {})
@@ -77,38 +117,72 @@ function DevicesSubPanel({ uid, canWrite }) {
     return () => { mounted = false }
   }, [uid])
 
-  if (loading) return <div className="flex justify-center py-6"><Loader2 className="w-5 h-5 animate-spin text-primary" /></div>
-  if (!devices.length) return <p className="text-sm text-textMuted text-center py-6">No registered push devices</p>
+  if (loading) {
+    return (
+      <div className="flex flex-col items-center justify-center py-10 text-textMuted gap-2">
+        <Loader2 className="w-5 h-5 animate-spin text-primary" />
+        <span className="text-xs">Loading push endpoints…</span>
+      </div>
+    )
+  }
+
+  if (!devices.length) {
+    return (
+      <div className="rounded-xl border border-dashed border-slate-200 dark:border-zinc-800 p-8 text-center">
+        <Smartphone className="w-6 h-6 text-textMuted/40 mx-auto mb-2" />
+        <p className="text-sm font-medium text-textPrimary">No registered push devices</p>
+        <p className="text-xs text-textMuted mt-0.5">This user has not subscribed to Web Push alerts yet.</p>
+      </div>
+    )
+  }
 
   return (
-    <div className="space-y-2 max-h-60 overflow-y-auto scrollbar-hide">
-      {devices.map(d => (
-        <div key={d.id} className="flex items-center gap-3 px-3 py-2.5 rounded-xl bg-surface border border-border group">
-          <Smartphone className="w-3.5 h-3.5 text-primary flex-shrink-0" />
-          <div className="flex-1 min-w-0">
-            <p className="text-sm font-semibold text-textPrimary truncate">{d.deviceId || d.id}</p>
-            <p className="text-xs text-textMuted">{d.platform || 'Web'} · Added {d.createdAt ? new Date(d.createdAt?.seconds ? d.createdAt.seconds * 1000 : d.createdAt).toLocaleDateString() : '—'}</p>
+    <div className="space-y-2.5">
+      {devices.map(d => {
+        const addedDate = d.createdAt
+          ? new Date(d.createdAt?.seconds ? d.createdAt.seconds * 1000 : d.createdAt).toLocaleDateString('en-IN')
+          : '—'
+        const lastSeenDate = d.lastSeenAt
+          ? new Date(d.lastSeenAt?.seconds ? d.lastSeenAt.seconds * 1000 : d.lastSeenAt).toLocaleDateString('en-IN')
+          : null
+        return (
+          <div
+            key={d.id}
+            className="flex items-center justify-between gap-3 px-4 py-3 rounded-xl bg-slate-50 dark:bg-[#18181F] border border-slate-200 dark:border-zinc-800 hover:border-slate-300 dark:hover:border-zinc-700 transition-colors group"
+          >
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-9 h-9 rounded-lg bg-primary/10 border border-primary/20 flex items-center justify-center shrink-0">
+                <Smartphone className="w-4 h-4 text-primary" />
+              </div>
+              <div className="min-w-0">
+                <p className="text-sm font-semibold text-textPrimary truncate font-mono">{d.deviceId || d.id}</p>
+                <p className="text-xs text-textMuted truncate">
+                  {d.platform || 'Web'} · Added {addedDate}{lastSeenDate ? ` · Active ${lastSeenDate}` : ''}
+                </p>
+              </div>
+            </div>
+            {canWrite && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (window.confirm('Remove this push device?')) {
+                    apiClient(`/api/admin/users/${uid}/devices/${d.id}`, { method: 'DELETE' })
+                      .then(() => {
+                        setDevices(prev => prev.filter(x => x.id !== d.id))
+                        toast.success('Device removed')
+                      })
+                      .catch(e => toast.error(e.message || 'Failed to delete'))
+                  }
+                }}
+                className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded-lg text-textMuted sm:opacity-60 sm:group-hover:opacity-100 hover:text-danger hover:bg-danger/10 transition-all shrink-0"
+                title="Remove device"
+              >
+                <Trash2 className="w-4 h-4" />
+              </button>
+            )}
           </div>
-          {canWrite && (
-            <button
-              onClick={() => {
-                if (window.confirm('Remove this push device?')) {
-                  apiClient(`/api/admin/users/${uid}/devices/${d.id}`, { method: 'DELETE' })
-                    .then(() => {
-                      setDevices(prev => prev.filter(x => x.id !== d.id))
-                      toast.success('Device removed')
-                    })
-                    .catch(e => toast.error(e.message || 'Failed to delete'))
-                }
-              }}
-              className="opacity-0 group-hover:opacity-100 p-1.5 rounded-lg text-textMuted hover:text-danger hover:bg-danger/10 transition-all"
-              title="Remove device"
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-            </button>
-          )}
-        </div>
-      ))}
+        )
+      })}
     </div>
   )
 }
@@ -120,25 +194,51 @@ function AlertsSubPanel({ uid }) {
 
   useEffect(() => {
     let mounted = true
-    apiClient(`/api/admin/users/${uid}/alerts?limit=20`)
+    setLoading(true)
+    apiClient(`/api/admin/users/${uid}/alerts?limit=25`)
       .then(d => { if (mounted) setAlerts(d.alerts || []) })
       .catch(() => {})
       .finally(() => { if (mounted) setLoading(false) })
     return () => { mounted = false }
   }, [uid])
 
-  if (loading) return <div className="flex justify-center py-6"><Loader2 className="w-5 h-5 animate-spin text-primary" /></div>
-  if (!alerts.length) return <p className="text-sm text-textMuted text-center py-6">No recent alerts</p>
+  if (loading) {
+    return (
+      <div className="flex flex-col items-center justify-center py-10 text-textMuted gap-2">
+        <Loader2 className="w-5 h-5 animate-spin text-primary" />
+        <span className="text-xs">Loading alert history…</span>
+      </div>
+    )
+  }
+
+  if (!alerts.length) {
+    return (
+      <div className="rounded-xl border border-dashed border-slate-200 dark:border-zinc-800 p-8 text-center">
+        <Bell className="w-6 h-6 text-textMuted/40 mx-auto mb-2" />
+        <p className="text-sm font-medium text-textPrimary">No recent alerts</p>
+        <p className="text-xs text-textMuted mt-0.5">Triggered announcement and IPO alerts appear here.</p>
+      </div>
+    )
+  }
 
   return (
-    <div className="space-y-2 max-h-60 overflow-y-auto scrollbar-hide">
-      {alerts.map(a => (
-        <div key={a.id} className="px-3 py-2.5 rounded-xl bg-surface border border-border">
-          <p className="text-xs font-semibold text-textPrimary truncate">{a.scriptName || a.companyName || '—'}</p>
-          <p className="text-xs text-textMuted mt-0.5 line-clamp-1">{a.subject || a.category || '—'}</p>
-          <p className="text-[10px] text-textMuted/70 mt-1">{a.timestamp?.seconds ? new Date(a.timestamp.seconds * 1000).toLocaleString() : '—'}</p>
-        </div>
-      ))}
+    <div className="space-y-2.5">
+      {alerts.map(a => {
+        const ts = a.timestamp?.seconds
+          ? new Date(a.timestamp.seconds * 1000).toLocaleString('en-IN')
+          : a.timestamp
+            ? new Date(a.timestamp).toLocaleString('en-IN')
+            : '—'
+        return (
+          <div key={a.id} className="px-4 py-3 rounded-xl bg-slate-50 dark:bg-[#18181F] border border-slate-200 dark:border-zinc-800 space-y-1">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs font-bold text-textPrimary truncate">{a.scriptName || a.companyName || 'Market Alert'}</p>
+              <span className="text-[10px] font-mono text-textMuted shrink-0">{ts}</span>
+            </div>
+            <p className="text-xs text-textSecondary line-clamp-2">{a.subject || a.category || '—'}</p>
+          </div>
+        )
+      })}
     </div>
   )
 }
@@ -150,6 +250,7 @@ function FamilyPansSubPanel({ uid, canWrite, onCountChange }) {
 
   useEffect(() => {
     let mounted = true
+    setLoading(true)
     apiClient(`/api/admin/users/${uid}/applicants`)
       .then(d => {
         if (mounted) {
@@ -163,20 +264,44 @@ function FamilyPansSubPanel({ uid, canWrite, onCountChange }) {
     return () => { mounted = false }
   }, [uid, onCountChange])
 
-  if (loading) return <div className="flex justify-center py-6"><Loader2 className="w-5 h-5 animate-spin text-primary" /></div>
-  if (!applicants.length) return <p className="text-sm text-textMuted text-center py-6">No saved Family PAN applicants</p>
+  if (loading) {
+    return (
+      <div className="flex flex-col items-center justify-center py-10 text-textMuted gap-2">
+        <Loader2 className="w-5 h-5 animate-spin text-primary" />
+        <span className="text-xs">Loading encrypted Family PAN slots…</span>
+      </div>
+    )
+  }
+
+  if (!applicants.length) {
+    return (
+      <div className="rounded-xl border border-dashed border-slate-200 dark:border-zinc-800 p-8 text-center">
+        <Users className="w-6 h-6 text-textMuted/40 mx-auto mb-2" />
+        <p className="text-sm font-medium text-textPrimary">No saved Family PAN applicants</p>
+        <p className="text-xs text-textMuted mt-0.5">Saved masked PANs for IPO auto-verification appear here.</p>
+      </div>
+    )
+  }
 
   return (
-    <div className="space-y-2 max-h-64 overflow-y-auto scrollbar-hide">
+    <div className="space-y-2.5">
       {applicants.map(app => (
-        <div key={app.id} className="flex items-center gap-3 px-3 py-2.5 rounded-xl bg-surface border border-border group">
-          <Users className="w-3.5 h-3.5 text-primary flex-shrink-0" />
-          <div className="flex-1 min-w-0">
-            <p className="text-sm font-semibold text-textPrimary truncate">{app.name || 'Unnamed'}</p>
-            <p className="text-xs font-mono text-textMuted">{app.maskedPan}</p>
+        <div
+          key={app.id}
+          className="flex items-center justify-between gap-3 px-4 py-3 rounded-xl bg-slate-50 dark:bg-[#18181F] border border-slate-200 dark:border-zinc-800 hover:border-slate-300 dark:hover:border-zinc-700 transition-colors group"
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-9 h-9 rounded-lg bg-primary/10 border border-primary/20 flex items-center justify-center shrink-0">
+              <Users className="w-4 h-4 text-primary" />
+            </div>
+            <div className="min-w-0">
+              <p className="text-sm font-semibold text-textPrimary truncate">{app.name || 'Unnamed Applicant'}</p>
+              <p className="text-xs font-mono text-textMuted tracking-wider">{app.maskedPan}</p>
+            </div>
           </div>
           {canWrite && (
             <button
+              type="button"
               onClick={() => {
                 if (window.confirm(`Remove Family PAN "${app.name}" (${app.maskedPan})?`)) {
                   apiClient(`/api/admin/users/${uid}/applicants/${app.id}`, { method: 'DELETE' })
@@ -191,10 +316,10 @@ function FamilyPansSubPanel({ uid, canWrite, onCountChange }) {
                     .catch(e => toast.error(e.message || 'Failed to remove PAN'))
                 }
               }}
-              className="opacity-0 group-hover:opacity-100 p-1.5 rounded-lg text-textMuted hover:text-danger hover:bg-danger/10 transition-all"
+              className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded-lg text-textMuted sm:opacity-60 sm:group-hover:opacity-100 hover:text-danger hover:bg-danger/10 transition-all shrink-0"
               title="Remove Family PAN"
             >
-              <Trash2 className="w-3.5 h-3.5" />
+              <Trash2 className="w-4 h-4" />
             </button>
           )}
         </div>
@@ -314,36 +439,37 @@ function ControlsSubPanel({ userDetail, canWrite, onRefreshDetail, onDeleted }) 
   return (
     <div className="space-y-4">
       {/* AI Quota Counter */}
-      <div className="p-3.5 rounded-2xl bg-surface border border-border flex items-center justify-between gap-3">
+      <div className="p-4 rounded-xl bg-slate-50 dark:bg-[#18181F] border border-slate-200 dark:border-zinc-800 flex flex-wrap items-center justify-between gap-3">
         <div>
           <p className="text-xs font-bold text-textPrimary flex items-center gap-1.5">
             <Sparkles className="w-3.5 h-3.5 text-primary" />
             Daily AI Usage ({aiDate})
           </p>
-          <p className="text-[11px] text-textMuted mt-0.5">
+          <p className="text-xs text-textMuted mt-0.5">
             Used <span className="font-mono font-semibold text-textPrimary">{aiCount}</span> analyses today
           </p>
         </div>
         {canWrite && (
           <button
+            type="button"
             onClick={handleResetAi}
             disabled={resettingAi}
-            className="px-3 py-1.5 rounded-xl bg-primary/10 hover:bg-primary/20 text-primary border border-primary/30 text-xs font-semibold transition flex items-center gap-1 disabled:opacity-50"
+            className="px-3.5 py-2 rounded-lg bg-primary/10 hover:bg-primary/20 text-primary border border-primary/30 text-xs font-semibold transition flex items-center gap-1.5 disabled:opacity-50"
           >
-            {resettingAi ? <Loader2 className="w-3 h-3 animate-spin" /> : <RefreshCw className="w-3 h-3" />}
+            {resettingAi ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
             <span>Reset Quota</span>
           </button>
         )}
       </div>
 
       {/* Notification Preferences Editor */}
-      <form onSubmit={handleSavePrefs} className="p-3.5 rounded-2xl bg-surface border border-border space-y-3">
+      <form onSubmit={handleSavePrefs} className="p-4 rounded-xl bg-slate-50 dark:bg-[#18181F] border border-slate-200 dark:border-zinc-800 space-y-3">
         <p className="text-xs font-bold text-textPrimary flex items-center gap-1.5">
-          <SlidersHorizontal className="w-3.5 h-3.5 text-accent-teal" />
+          <SlidersHorizontal className="w-3.5 h-3.5 text-emerald-500" />
           Edit Notification Preferences
         </p>
 
-        <div className="grid grid-cols-2 gap-2 text-xs">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
           {[
             ['notifyWatchlist', 'Watchlist Alerts'],
             ['notifyAllAnnouncements', 'All Market Filings'],
@@ -351,28 +477,28 @@ function ControlsSubPanel({ userDetail, canWrite, onRefreshDetail, onDeleted }) 
             ['notifyIpoClosing', 'IPO Closing'],
             ['telegramEnabled', 'Telegram Bot'],
           ].map(([k, label]) => (
-            <label key={k} className="flex items-center gap-2 cursor-pointer text-textSecondary">
+            <label key={k} className="flex items-center gap-2.5 p-2 rounded-lg bg-white dark:bg-[#121217] border border-slate-200 dark:border-zinc-800 cursor-pointer text-textSecondary">
               <input
                 type="checkbox"
                 checked={prefsForm[k]}
                 onChange={e => setPrefsForm(prev => ({ ...prev, [k]: e.target.checked }))}
                 disabled={!canWrite}
-                className="rounded border-border text-primary"
+                className="rounded border-slate-300 dark:border-zinc-700 text-primary w-4 h-4"
               />
-              <span className="text-[11px]">{label}</span>
+              <span className="text-xs font-medium text-textPrimary">{label}</span>
             </label>
           ))}
         </div>
 
         <div>
-          <label className="text-[10px] font-semibold text-textMuted uppercase block mb-1">Telegram Chat ID</label>
+          <label className="text-[11px] font-semibold text-textMuted uppercase tracking-wider block mb-1.5">Telegram Chat ID</label>
           <input
             type="text"
             placeholder="e.g. 123456789"
             value={prefsForm.telegramChatId}
             onChange={e => setPrefsForm(prev => ({ ...prev, telegramChatId: e.target.value }))}
             disabled={!canWrite}
-            className="w-full px-2.5 py-1.5 text-xs font-mono bg-background border border-border rounded-lg text-textPrimary focus:outline-none focus:border-primary/50"
+            className="w-full px-3 py-2 text-xs font-mono bg-white dark:bg-[#09090B] border border-slate-200 dark:border-zinc-800 rounded-lg text-textPrimary focus:outline-none focus:border-primary"
           />
         </div>
 
@@ -380,18 +506,18 @@ function ControlsSubPanel({ userDetail, canWrite, onRefreshDetail, onDeleted }) 
           <button
             type="submit"
             disabled={savingPrefs}
-            className="w-full py-1.5 rounded-xl bg-surfaceHover hover:bg-primary hover:text-white border border-border text-xs font-semibold text-textPrimary transition disabled:opacity-50"
+            className="w-full py-2 rounded-lg bg-white dark:bg-[#121217] hover:bg-primary hover:text-white border border-slate-200 dark:border-zinc-700 text-xs font-semibold text-textPrimary transition disabled:opacity-50"
           >
-            {savingPrefs ? 'Saving...' : 'Save User Preferences'}
+            {savingPrefs ? 'Saving Preferences…' : 'Save User Preferences'}
           </button>
         )}
       </form>
 
       {/* Direct Support Notification */}
       {canWrite && (
-        <form onSubmit={handleSendDirect} className="p-3.5 rounded-2xl bg-surface border border-border space-y-2.5">
+        <form onSubmit={handleSendDirect} className="p-4 rounded-xl bg-slate-50 dark:bg-[#18181F] border border-slate-200 dark:border-zinc-800 space-y-3">
           <p className="text-xs font-bold text-textPrimary flex items-center gap-1.5">
-            <Send className="w-3.5 h-3.5 text-sky-400" />
+            <Send className="w-3.5 h-3.5 text-sky-500" />
             Direct Support Notification
           </p>
           <input
@@ -399,32 +525,32 @@ function ControlsSubPanel({ userDetail, canWrite, onRefreshDetail, onDeleted }) 
             placeholder="Notification Title"
             value={msgTitle}
             onChange={e => setMsgTitle(e.target.value)}
-            className="w-full px-2.5 py-1.5 text-xs bg-background border border-border rounded-lg text-textPrimary focus:outline-none focus:border-primary/50"
+            className="w-full px-3 py-2 text-xs bg-white dark:bg-[#09090B] border border-slate-200 dark:border-zinc-800 rounded-lg text-textPrimary focus:outline-none focus:border-primary"
           />
           <textarea
             rows={2}
             placeholder="Direct message for this user (e.g. Plan activated, please reconnect Web Push)..."
             value={msgBody}
             onChange={e => setMsgBody(e.target.value)}
-            className="w-full px-2.5 py-1.5 text-xs bg-background border border-border rounded-lg text-textPrimary focus:outline-none focus:border-primary/50 resize-none"
+            className="w-full px-3 py-2 text-xs bg-white dark:bg-[#09090B] border border-slate-200 dark:border-zinc-800 rounded-lg text-textPrimary focus:outline-none focus:border-primary resize-none"
           />
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-3 text-[11px] text-textMuted">
-              <label className="flex items-center gap-1 cursor-pointer">
-                <input type="checkbox" checked={usePush} onChange={e => setUsePush(e.target.checked)} />
-                Web Push
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-4 text-xs text-textMuted">
+              <label className="flex items-center gap-1.5 cursor-pointer">
+                <input type="checkbox" checked={usePush} onChange={e => setUsePush(e.target.checked)} className="rounded" />
+                <span>Web Push</span>
               </label>
-              <label className="flex items-center gap-1 cursor-pointer">
-                <input type="checkbox" checked={useTelegram} onChange={e => setUseTelegram(e.target.checked)} />
-                Telegram
+              <label className="flex items-center gap-1.5 cursor-pointer">
+                <input type="checkbox" checked={useTelegram} onChange={e => setUseTelegram(e.target.checked)} className="rounded" />
+                <span>Telegram</span>
               </label>
             </div>
             <button
               type="submit"
               disabled={sendingMsg || !msgBody.trim()}
-              className="px-3 py-1.5 rounded-xl bg-primary hover:bg-blue-600 text-white text-xs font-semibold transition disabled:opacity-50"
+              className="px-4 py-2 rounded-lg bg-primary hover:bg-primaryHover text-white text-xs font-semibold transition disabled:opacity-50"
             >
-              {sendingMsg ? 'Sending...' : 'Send Notice'}
+              {sendingMsg ? 'Sending…' : 'Send Notice'}
             </button>
           </div>
         </form>
@@ -432,12 +558,12 @@ function ControlsSubPanel({ userDetail, canWrite, onRefreshDetail, onDeleted }) 
 
       {/* Permanent User Deletion Danger Zone */}
       {canWrite && userDetail.role !== 'admin' && (
-        <div className="p-3.5 rounded-2xl bg-danger/5 border border-danger/25 space-y-2.5">
+        <div className="p-4 rounded-xl bg-rose-50/70 dark:bg-danger/10 border border-rose-200 dark:border-danger/30 space-y-2.5">
           <p className="text-xs font-bold text-danger flex items-center gap-1.5">
-            <AlertTriangle className="w-3.5 h-3.5" />
+            <AlertTriangle className="w-4 h-4" />
             Permanent Account Deletion
           </p>
-          <p className="text-[11px] text-textMuted leading-relaxed">
+          <p className="text-xs text-textMuted leading-relaxed">
             Permanently erases Firebase Auth, Firestore profile/PANs/alerts, approved email record, and MongoDB watchlists.
           </p>
           <input
@@ -445,15 +571,15 @@ function ControlsSubPanel({ userDetail, canWrite, onRefreshDetail, onDeleted }) 
             placeholder={`Type ${userDetail.email} to confirm`}
             value={confirmDeleteEmail}
             onChange={e => setConfirmDeleteEmail(e.target.value)}
-            className="w-full px-2.5 py-1.5 text-xs bg-background border border-danger/30 rounded-lg text-textPrimary focus:outline-none focus:border-danger"
+            className="w-full px-3 py-2 text-xs bg-white dark:bg-[#09090B] border border-rose-200 dark:border-danger/40 rounded-lg text-textPrimary focus:outline-none focus:border-danger"
           />
           <button
             type="button"
             onClick={handlePermanentDelete}
             disabled={deletingUser || confirmDeleteEmail.trim().toLowerCase() !== String(userDetail.email || '').toLowerCase()}
-            className="w-full py-1.5 rounded-xl bg-danger hover:bg-red-600 text-white text-xs font-bold transition disabled:opacity-40"
+            className="w-full py-2 rounded-lg bg-danger hover:bg-red-700 text-white text-xs font-bold transition disabled:opacity-40"
           >
-            {deletingUser ? 'Deleting Account...' : 'Permanently Delete User'}
+            {deletingUser ? 'Deleting Account…' : 'Permanently Delete User'}
           </button>
         </div>
       )}
@@ -464,22 +590,21 @@ function ControlsSubPanel({ userDetail, canWrite, onRefreshDetail, onDeleted }) 
 /**
  * UserDrawer
  *
- * Slide-in right panel with complete user profile drill-down:
- * - Profile header with status badge
- * - Watchlist, Devices, Alerts, Family PANs & Super-Controls tabs
- *
- * Props:
- *   user     — enriched user object
- *   onClose  — callback to close
- *   onUpdate — callback when data changes (refresh parent)
+ * Responsive Stitch-designed viewport-portaled User Inspector Drawer:
+ * - Portaled to document.body (never clipped by AppLayout motion containers)
+ * - Spacious 640px right panel on desktop; 92dvh slide-up sheet on mobile
+ * - Single clean scrollable workspace with zero double scrollbars or horizontal clipping
+ * - Horizontally scrollable pill tabs (Watchlist, Devices, PANs, Alerts, Controls)
  */
-export default function UserDrawer({ user, onClose, onUpdate }) {
+export default function UserDrawer({ user, onClose, onUpdate, onDeleteWatchlist }) {
   const { canWrite } = useAdminAuth()
   const [activeTab, setActiveTab] = useState('watchlist')
   const [showRejectModal, setShowRejectModal] = useState(false)
   const [showPlanModal, setShowPlanModal] = useState(false)
+  const [showRoleModal, setShowRoleModal] = useState(false)
   const [fullUser, setFullUser] = useState(user)
   const [panCount, setPanCount] = useState(user?.familyPanCount)
+  const scrollBodyRef = useRef(null)
 
   const refreshDetail = useCallback(() => {
     if (!user?.uid) return
@@ -496,8 +621,26 @@ export default function UserDrawer({ user, onClose, onUpdate }) {
   useEffect(() => {
     setFullUser(user)
     setPanCount(user?.familyPanCount)
+    setActiveTab('watchlist')
     if (user?.uid) refreshDetail()
   }, [user, refreshDetail])
+
+  // Escape key & body scroll lock while open
+  useEffect(() => {
+    if (!user) return undefined
+    const prevOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    const handleKey = (e) => {
+      if (e.key === 'Escape' && !showRejectModal && !showPlanModal && !showRoleModal) {
+        onClose?.()
+      }
+    }
+    window.addEventListener('keydown', handleKey)
+    return () => {
+      document.body.style.overflow = prevOverflow
+      window.removeEventListener('keydown', handleKey)
+    }
+  }, [user, onClose, showRejectModal, showPlanModal, showRoleModal])
 
   if (!user) return null
   const displayUser = fullUser || user
@@ -512,139 +655,321 @@ export default function UserDrawer({ user, onClose, onUpdate }) {
 
   const scopeLabel = displayUser.prefs?.notificationScope || 'WATCHLIST_ONLY'
   const blockedCount = (displayUser.prefs?.blockedCategories || []).length
+  const pendingReq = displayUser.pendingPlanRequest
 
-  return (
-    <AnimatePresence>
-      <div className="fixed inset-0 z-40 flex justify-end">
-        {/* Backdrop */}
+  const jumpToControls = () => {
+    setActiveTab('controls')
+    requestAnimationFrame(() => {
+      scrollBodyRef.current?.scrollTo({ top: scrollBodyRef.current.scrollHeight, behavior: 'smooth' })
+    })
+  }
+
+  return createPortal(
+    <>
+      <div className="fixed inset-0 z-[60] flex flex-col justify-end sm:flex-row sm:justify-end">
+        {/* Full-viewport Backdrop */}
         <motion.div
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
-          className="absolute inset-0 bg-black/50 backdrop-blur-sm"
+          className="fixed inset-0 bg-black/60 backdrop-blur-sm"
           onClick={onClose}
         />
 
-        {/* Drawer */}
-        <motion.div
-          initial={{ x: '100%' }}
-          animate={{ x: 0 }}
-          exit={{ x: '100%' }}
-          transition={{ type: 'spring', damping: 28, stiffness: 260 }}
-          className="relative w-full max-w-md h-full glass-panel rounded-none sm:rounded-l-3xl overflow-y-auto scrollbar-hide flex flex-col z-50"
+        {/* Responsive Sheet (Mobile bottom sheet / Desktop 640px right drawer) */}
+        <motion.aside
+          role="dialog"
+          aria-modal="true"
+          aria-label="User Inspector Drawer"
+          initial={{ x: typeof window !== 'undefined' && window.innerWidth >= 640 ? '100%' : 0, y: typeof window !== 'undefined' && window.innerWidth < 640 ? '100%' : 0 }}
+          animate={{ x: 0, y: 0 }}
+          exit={{ x: typeof window !== 'undefined' && window.innerWidth >= 640 ? '100%' : 0, y: typeof window !== 'undefined' && window.innerWidth < 640 ? '100%' : 0 }}
+          transition={{ type: 'spring', damping: 30, stiffness: 280 }}
+          className="relative z-10 w-full sm:w-[560px] lg:w-[640px] max-w-full h-[92dvh] sm:h-[100dvh] bg-white dark:bg-[#121217] border-t sm:border-t-0 sm:border-l border-slate-200 dark:border-zinc-800 rounded-t-3xl sm:rounded-t-none sm:rounded-l-3xl shadow-2xl flex flex-col overflow-hidden"
+          onClick={e => e.stopPropagation()}
         >
-          {/* Header */}
-          <div className="p-6 border-b border-border/50 flex-shrink-0">
-            <div className="flex items-start gap-4">
-              {/* Avatar */}
-              <div className="w-14 h-14 rounded-2xl bg-gradient-to-tr from-primary to-blue-400 flex items-center justify-center text-white text-xl font-bold flex-shrink-0 shadow-lg">
-                {(user.displayName || user.email || 'U')[0].toUpperCase()}
-              </div>
-              <div className="flex-1 min-w-0">
-                <p className="text-base font-bold text-textPrimary font-display truncate">{user.displayName || 'No Name'}</p>
-                <p className="text-sm text-textMuted truncate">{user.email}</p>
-                <div className="flex items-center gap-2 mt-2 flex-wrap">
-                  {/* Role badge */}
-                  <span className={clsx(
-                    'inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full border uppercase tracking-wider',
-                    user.role === 'admin'
-                      ? 'bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-500/15 dark:text-amber-400 dark:border-amber-500/30'
-                      : 'bg-slate-100 text-slate-700 border-slate-200 dark:bg-surface dark:text-textMuted dark:border-border'
-                  )}>
-                    {user.role || 'user'}
-                  </span>
-                  {/* Approval status badge */}
-                  {user.role !== 'admin' && (
+          {/* Mobile drag bar indicator */}
+          <div className="sm:hidden flex justify-center pt-2.5 pb-1 shrink-0">
+            <div className="w-10 h-1 rounded-full bg-slate-300 dark:bg-zinc-700" />
+          </div>
+
+          {/* ── Sticky Identity Header ── */}
+          <div className="px-4 sm:px-6 pt-3 sm:pt-5 pb-4 border-b border-slate-200 dark:border-zinc-800 shrink-0 bg-white dark:bg-[#121217]">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-start gap-3.5 min-w-0">
+                <div className={clsx(
+                  'w-12 h-12 rounded-2xl flex items-center justify-center text-white text-lg font-bold shrink-0 shadow-md',
+                  displayUser.approvalStatus === 'pending' && displayUser.role !== 'admin'
+                    ? 'bg-gradient-to-tr from-amber-500 to-amber-600'
+                    : displayUser.disabled
+                    ? 'bg-gradient-to-tr from-rose-500 to-red-600'
+                    : 'bg-gradient-to-tr from-primary to-blue-400'
+                )}>
+                  {(displayUser.displayName || displayUser.email || 'U')[0].toUpperCase()}
+                </div>
+
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <h2 className="text-base sm:text-lg font-bold text-textPrimary font-display truncate">
+                      {displayUser.displayName || 'Unnamed Account'}
+                    </h2>
+                  </div>
+                  <p className="text-xs sm:text-sm text-textMuted truncate mt-0.5">{displayUser.email}</p>
+
+                  {/* Status Pills Row */}
+                  <div className="flex items-center gap-1.5 mt-2 flex-wrap">
                     <span className={clsx(
                       'inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full border uppercase tracking-wider',
-                      user.approvalStatus === 'pending'
+                      displayUser.role === 'admin'
                         ? 'bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-500/15 dark:text-amber-400 dark:border-amber-500/30'
-                        : user.approvalStatus === 'rejected'
-                          ? 'bg-rose-50 text-rose-800 border-rose-200 dark:bg-danger/15 dark:text-danger dark:border-danger/30'
-                          : 'bg-emerald-50 text-emerald-800 border-emerald-200 dark:bg-success/15 dark:text-success dark:border-success/30'
+                        : 'bg-slate-100 text-slate-700 border-slate-200 dark:bg-[#18181F] dark:text-zinc-300 dark:border-zinc-700'
                     )}>
-                      {user.approvalStatus === 'pending' ? '⏳ Pending' : user.approvalStatus === 'rejected' ? '⛔ Declined' : '✓ Approved'}
+                      {displayUser.role === 'admin' && <ShieldCheck className="w-2.5 h-2.5" />}
+                      {displayUser.role || 'user'}
                     </span>
-                  )}
-                  {/* Account status */}
-                  <span className={clsx(
-                    'inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full border uppercase tracking-wider',
-                    user.disabled
-                      ? 'bg-rose-50 text-rose-800 border-rose-200 dark:bg-danger/15 dark:text-danger dark:border-danger/30'
-                      : 'bg-emerald-50 text-emerald-800 border-emerald-200 dark:bg-success/15 dark:text-success dark:border-success/30'
-                  )}>
-                    {user.disabled ? 'Disabled' : 'Active'}
-                  </span>
-                  {/* Notification scope */}
-                  <span className="text-[10px] text-textMuted border border-border rounded-full px-2 py-0.5">
-                    {scopeLabel.replace('_', ' ')}
-                  </span>
+
+                    {displayUser.role !== 'admin' && (
+                      <span className={clsx(
+                        'inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full border uppercase tracking-wider',
+                        displayUser.approvalStatus === 'pending'
+                          ? 'bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-500/15 dark:text-amber-400 dark:border-amber-500/30'
+                          : displayUser.approvalStatus === 'rejected'
+                          ? 'bg-rose-50 text-rose-800 border-rose-200 dark:bg-danger/15 dark:text-danger dark:border-danger/30'
+                          : 'bg-emerald-50 text-emerald-800 border-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-400 dark:border-emerald-500/30'
+                      )}>
+                        {displayUser.approvalStatus === 'pending' ? 'Pending' : displayUser.approvalStatus === 'rejected' ? 'Rejected' : 'Approved'}
+                      </span>
+                    )}
+
+                    <span className={clsx(
+                      'inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full border uppercase tracking-wider',
+                      displayUser.disabled
+                        ? 'bg-rose-50 text-rose-800 border-rose-200 dark:bg-danger/15 dark:text-danger dark:border-danger/30'
+                        : 'bg-emerald-50 text-emerald-800 border-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-400 dark:border-emerald-500/30'
+                    )}>
+                      {displayUser.disabled ? 'Disabled' : 'Active'}
+                    </span>
+
+                    <span className="text-[10px] font-mono text-textMuted border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-[#18181F] rounded-full px-2 py-0.5">
+                      {scopeLabel.replace('_', ' ')}
+                    </span>
+                  </div>
                 </div>
               </div>
-              <button onClick={onClose} className="p-2 rounded-xl text-textMuted hover:text-textPrimary hover:bg-slate-100 dark:hover:bg-white/5 transition flex-shrink-0">
-                <X className="w-5 h-5" />
-              </button>
+
+              <div className="flex items-center gap-1 shrink-0">
+                {canWrite && (
+                  <button
+                    type="button"
+                    onClick={() => setShowRoleModal(true)}
+                    className="min-w-[38px] min-h-[38px] rounded-xl text-textMuted hover:text-amber-500 hover:bg-amber-500/10 transition flex items-center justify-center"
+                    title="Edit role & entitlements"
+                  >
+                    <Edit3 className="w-4 h-4" />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={onClose}
+                  aria-label="Close User Inspector"
+                  className="min-w-[40px] min-h-[40px] rounded-xl text-textMuted hover:text-textPrimary hover:bg-slate-100 dark:hover:bg-white/10 transition flex items-center justify-center"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
             </div>
 
-            {/* Approval Quick Action Bar */}
-            {canWrite && user.role !== 'admin' && (
-              <div className="mt-4 p-3 rounded-2xl bg-slate-50 dark:bg-surface/80 border border-slate-200 dark:border-border flex items-center justify-between gap-2">
+            {/* ── Horizontally Scrollable Tab Bar (never overflows drawer!) ── */}
+            <div className="mt-4 -mx-1 px-1 overflow-x-auto scrollbar-hide">
+              <div className="flex items-center gap-2 min-w-max">
+                {tabs.map(({ id, label, icon: Icon, count }) => {
+                  const isActive = activeTab === id
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => setActiveTab(id)}
+                      className={clsx(
+                        'flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold transition-all whitespace-nowrap',
+                        isActive
+                          ? 'bg-primary text-white shadow-sm'
+                          : 'bg-slate-100 dark:bg-[#18181F] text-slate-700 dark:text-zinc-300 border border-slate-200 dark:border-zinc-800 hover:bg-slate-200 dark:hover:bg-zinc-800'
+                      )}
+                    >
+                      <Icon className="w-3.5 h-3.5 shrink-0" />
+                      <span>{label}</span>
+                      {count !== undefined && (
+                        <span className={clsx(
+                          'text-[10px] font-mono font-bold px-1.5 py-0.2 rounded-full',
+                          isActive
+                            ? 'bg-white/20 text-white'
+                            : 'bg-white dark:bg-[#121217] text-textMuted border border-slate-200 dark:border-zinc-700'
+                        )}>
+                          {count}
+                        </span>
+                      )}
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+          </div>
+
+          {/* ── Unified Scrollable Body (Profile Summary + Active Tab) ── */}
+          <div
+            ref={scrollBodyRef}
+            className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 sm:px-6 py-5 space-y-5 bg-white dark:bg-[#121217]"
+          >
+            {/* Pending UPI Verification Alert Card */}
+            {pendingReq && (
+              <div className="p-3.5 rounded-2xl bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-start gap-2.5 min-w-0">
+                  <Receipt className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-amber-900 dark:text-amber-300">
+                      Pending UPI Upgrade: <span className="uppercase">{pendingReq.planId || 'PRO'}</span>
+                      {pendingReq.billingCycle ? ` (${pendingReq.billingCycle})` : ''}
+                    </p>
+                    <p className="text-xs font-mono text-amber-800 dark:text-amber-400/90 mt-0.5 break-all">
+                      UTR: {pendingReq.paymentRef || '—'}
+                    </p>
+                  </div>
+                </div>
+                {canWrite && (
+                  <button
+                    type="button"
+                    onClick={() => setShowPlanModal(true)}
+                    className="px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold transition shrink-0"
+                  >
+                    Verify &amp; Allot
+                  </button>
+                )}
+              </div>
+            )}
+
+            {/* Disabled / Rejected reasons */}
+            {displayUser.disabled && displayUser.disabledReason && (
+              <div className="px-3.5 py-2.5 rounded-xl bg-rose-50 dark:bg-danger/10 border border-rose-200 dark:border-danger/30 text-xs text-rose-800 dark:text-danger">
+                <span className="font-bold">Disabled Reason:</span> {displayUser.disabledReason}
+              </div>
+            )}
+            {displayUser.approvalStatus === 'rejected' && displayUser.rejectedReason && (
+              <div className="px-3.5 py-2.5 rounded-xl bg-rose-50 dark:bg-danger/10 border border-rose-200 dark:border-danger/30 text-xs text-rose-800 dark:text-danger">
+                <span className="font-bold">Rejection Reason:</span> {displayUser.rejectedReason}
+              </div>
+            )}
+
+            {/* Membership Plan Card */}
+            <div className="p-4 rounded-2xl bg-slate-50 dark:bg-[#18181F] border border-slate-200 dark:border-zinc-800 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className={clsx(
+                  'w-10 h-10 rounded-xl flex items-center justify-center border shrink-0',
+                  displayUser.plan === 'premium'
+                    ? 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-500/15 dark:text-amber-400 dark:border-amber-500/30'
+                    : displayUser.plan === 'pro'
+                    ? 'bg-blue-50 text-blue-700 border-blue-200 dark:bg-primary/15 dark:text-primary dark:border-primary/30'
+                    : 'bg-white text-slate-600 border-slate-200 dark:bg-[#121217] dark:text-zinc-400 dark:border-zinc-700'
+                )}>
+                  <Crown className="w-4.5 h-4.5" />
+                </div>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="text-xs font-bold text-textPrimary uppercase tracking-wider">
+                      {displayUser.plan || 'BASIC'} PLAN
+                    </span>
+                    <span className={clsx(
+                      'text-[10px] font-bold px-2 py-0.5 rounded-full border uppercase',
+                      displayUser.planStatus === 'expired'
+                        ? 'bg-rose-50 text-rose-800 border-rose-200 dark:bg-danger/15 dark:text-danger dark:border-danger/30'
+                        : 'bg-emerald-50 text-emerald-800 border-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-400 dark:border-emerald-500/30'
+                    )}>
+                      {displayUser.planStatus || 'ACTIVE'}
+                    </span>
+                  </div>
+                  <p className="text-xs text-textMuted mt-0.5 truncate">
+                    {displayUser.planExpiresAt
+                      ? `Valid until ${new Date(displayUser.planExpiresAt).toLocaleDateString('en-IN')}`
+                      : 'Lifetime Access (No Expiry)'}
+                  </p>
+                </div>
+              </div>
+
+              {canWrite && (
+                <button
+                  type="button"
+                  onClick={() => setShowPlanModal(true)}
+                  className="px-3.5 py-2 rounded-xl border border-primary/30 bg-primary/10 hover:bg-primary hover:text-white text-primary font-bold text-xs transition shrink-0"
+                >
+                  Manage
+                </button>
+              )}
+            </div>
+
+            {/* Access Gate Quick Bar (non-admin) */}
+            {canWrite && displayUser.role !== 'admin' && (
+              <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-[#18181F] border border-slate-200 dark:border-zinc-800 flex flex-wrap items-center justify-between gap-2.5">
                 <div className="min-w-0">
                   <p className="text-xs font-bold text-textPrimary">Access Gate Authorization</p>
-                  <p className="text-[11px] text-textMuted truncate">
-                    Status: <span className="font-semibold">{user.approvalStatus || 'approved'}</span>
+                  <p className="text-[11px] text-textMuted">
+                    Current Gate: <span className="font-semibold capitalize text-textPrimary">{displayUser.approvalStatus || 'approved'}</span>
                   </p>
                 </div>
 
                 <div className="flex items-center gap-2">
-                  {user.approvalStatus === 'pending' && (
+                  {displayUser.approvalStatus === 'pending' && (
                     <>
                       <button
+                        type="button"
                         onClick={async () => {
                           try {
-                            await apiClient(`/api/admin/users/${user.uid}/approve`, { method: 'PATCH' })
+                            await apiClient(`/api/admin/users/${displayUser.uid}/approve`, { method: 'PATCH' })
                             toast.success('Access approved for user')
+                            refreshDetail()
                             onUpdate?.()
                           } catch (e) {
                             toast.error(e.message || 'Failed to approve')
                           }
                         }}
-                        className="px-3 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white font-bold text-xs transition flex items-center gap-1.5 shadow-sm"
+                        className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs transition flex items-center gap-1.5"
                       >
                         <CheckCircle2 className="w-3.5 h-3.5" />
                         <span>Approve</span>
                       </button>
                       <button
+                        type="button"
                         onClick={() => setShowRejectModal(true)}
-                        className="px-2.5 py-1.5 rounded-xl border border-rose-200 dark:border-danger/30 bg-rose-50 dark:bg-danger/10 hover:bg-rose-100 dark:hover:bg-danger/20 text-rose-700 dark:text-danger font-semibold text-xs transition"
+                        className="px-3 py-1.5 rounded-lg border border-rose-200 dark:border-danger/30 bg-rose-50 dark:bg-danger/10 hover:bg-danger hover:text-white text-rose-700 dark:text-danger font-semibold text-xs transition"
                       >
                         Reject
                       </button>
                     </>
                   )}
 
-                  {user.approvalStatus === 'rejected' && (
+                  {displayUser.approvalStatus === 'rejected' && (
                     <button
+                      type="button"
                       onClick={async () => {
                         try {
-                          await apiClient(`/api/admin/users/${user.uid}/re-allow`, { method: 'PATCH' })
+                          await apiClient(`/api/admin/users/${displayUser.uid}/re-allow`, { method: 'PATCH' })
                           toast.success('Account re-allowed and approved')
+                          refreshDetail()
                           onUpdate?.()
                         } catch (e) {
                           toast.error(e.message || 'Failed to re-allow')
                         }
                       }}
-                      className="px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-500/20 dark:hover:bg-emerald-500 text-emerald-800 dark:text-emerald-400 dark:hover:text-white border border-emerald-200 dark:border-emerald-500/40 font-bold text-xs transition flex items-center gap-1.5"
+                      className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs transition flex items-center gap-1.5"
                     >
                       <UserCheck className="w-3.5 h-3.5" />
                       <span>Re-Allow Access</span>
                     </button>
                   )}
 
-                  {(user.approvalStatus === 'approved' || !user.approvalStatus) && (
+                  {(displayUser.approvalStatus === 'approved' || !displayUser.approvalStatus) && (
                     <button
+                      type="button"
                       onClick={() => setShowRejectModal(true)}
-                      className="px-2.5 py-1.5 rounded-xl border border-rose-200 dark:border-danger/30 bg-rose-50 dark:bg-danger/10 hover:bg-rose-100 dark:hover:bg-danger/20 text-rose-700 dark:text-danger font-semibold text-xs transition flex items-center gap-1"
+                      className="px-3 py-1.5 rounded-lg border border-rose-200 dark:border-danger/30 bg-rose-50 dark:bg-danger/10 hover:bg-danger hover:text-white text-rose-700 dark:text-danger font-semibold text-xs transition flex items-center gap-1"
                     >
                       <ShieldAlert className="w-3.5 h-3.5" />
                       <span>Revoke Access</span>
@@ -654,164 +979,124 @@ export default function UserDrawer({ user, onClose, onUpdate }) {
               </div>
             )}
 
-            {/* Rejection reason banner */}
-            {user.approvalStatus === 'rejected' && user.rejectedReason && (
-              <div className="mt-3 px-3 py-2 rounded-xl bg-rose-50 dark:bg-danger/10 border border-rose-200 dark:border-danger/20 text-xs text-rose-700 dark:text-danger">
-                <span className="font-semibold">Rejection Reason:</span> {user.rejectedReason}
-              </div>
-            )}
-
-            {/* Membership Tier & Entitlements Section */}
-            <div className="mt-4 p-3.5 rounded-2xl bg-slate-50 dark:bg-gradient-to-r dark:from-surface dark:to-surfaceHover border border-slate-200 dark:border-border flex items-center justify-between">
-              <div className="flex items-center gap-2.5">
-                <div className={clsx(
-                  "w-8 h-8 rounded-xl flex items-center justify-center font-bold text-xs border",
-                  user.plan === 'premium' ? "bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-500/20 dark:text-amber-300 dark:border-amber-500/30" : user.plan === 'pro' ? "bg-blue-50 text-blue-700 border-blue-200 dark:bg-primary/20 dark:text-primary dark:border-primary/30" : "bg-slate-100 text-slate-700 border-slate-200 dark:bg-white/5 dark:text-textMuted dark:border-white/10"
-                )}>
-                  <Crown className="w-4 h-4" />
-                </div>
-                <div>
-                  <div className="flex items-center gap-1.5">
-                    <p className="text-xs font-bold text-textPrimary uppercase tracking-wider">{user.plan || 'BASIC'} PLAN</p>
-                    <span className={clsx(
-                      "text-[9px] font-bold px-1.5 py-0.2 rounded uppercase",
-                      user.planStatus === 'expired' ? "bg-rose-50 text-rose-800 border border-rose-200 dark:bg-danger/20 dark:text-danger" : "bg-emerald-50 text-emerald-800 border border-emerald-200 dark:bg-success/20 dark:text-success"
-                    )}>
-                      {user.planStatus || 'ACTIVE'}
-                    </span>
-                  </div>
-                  <p className="text-[11px] text-textMuted mt-0.5">
-                    {user.planExpiresAt
-                      ? `Valid until ${new Date(user.planExpiresAt).toLocaleDateString('en-IN')}`
-                      : 'Lifetime Access (No Expiry)'}
-                  </p>
-                </div>
-              </div>
-
-              {canWrite && (
-                <button
-                  onClick={() => setShowPlanModal(true)}
-                  className="px-2.5 py-1.5 rounded-xl border border-primary/30 bg-primary/10 hover:bg-primary/20 text-primary font-bold text-xs transition"
-                >
-                  Manage
-                </button>
-              )}
-            </div>
-
-            {/* Meta grid */}
-            <div className="grid grid-cols-3 gap-3 mt-4">
+            {/* 4-Tile KPI Metrics Grid */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
               {[
-                { label: 'Watchlist', value: user.watchlistCount ?? 0 },
+                { label: 'Watchlist', value: displayUser.watchlistCount ?? 0 },
+                { label: 'Family PANs', value: panCount ?? '—' },
                 { label: 'Blocked Cats', value: blockedCount },
-                { label: 'Joined', value: user.createdAt ? new Date(user.createdAt).toLocaleDateString('en-IN', { month: 'short', year: '2-digit' }) : '—' },
+                {
+                  label: 'Joined',
+                  value: displayUser.createdAt
+                    ? new Date(displayUser.createdAt).toLocaleDateString('en-IN', { month: 'short', year: '2-digit' })
+                    : '—',
+                },
               ].map(({ label, value }) => (
-                <div key={label} className="bg-surface border border-border rounded-xl p-3 text-center">
-                  <p className="text-lg font-bold text-textPrimary">{value}</p>
-                  <p className="text-[10px] text-textMuted mt-0.5">{label}</p>
+                <div
+                  key={label}
+                  className="bg-slate-50 dark:bg-[#09090B] border border-slate-200 dark:border-zinc-800 rounded-xl p-3"
+                >
+                  <p className="text-[10px] font-semibold uppercase tracking-wider text-textMuted">{label}</p>
+                  <p className="text-lg font-bold font-mono text-textPrimary mt-1 tabular-nums">{value}</p>
                 </div>
               ))}
             </div>
 
-            {/* Disabled reason */}
-            {user.disabled && user.disabledReason && (
-              <div className="mt-3 px-3 py-2 rounded-xl bg-danger/10 border border-danger/20">
-                <p className="text-xs text-danger"><span className="font-semibold">Reason:</span> {user.disabledReason}</p>
-              </div>
-            )}
+            {/* Active Tab Workspace */}
+            <div className="pt-1">
+              {activeTab === 'watchlist' && (
+                <WatchlistSubPanel
+                  uid={displayUser.uid}
+                  canWrite={canWrite}
+                  onDelete={() => {
+                    setFullUser(prev => prev ? { ...prev, watchlistCount: Math.max(0, (prev.watchlistCount || 0) - 1) } : prev)
+                    onDeleteWatchlist?.()
+                    onUpdate?.()
+                  }}
+                />
+              )}
+              {activeTab === 'devices' && <DevicesSubPanel uid={displayUser.uid} canWrite={canWrite} />}
+              {activeTab === 'pans' && <FamilyPansSubPanel uid={displayUser.uid} canWrite={canWrite} onCountChange={setPanCount} />}
+              {activeTab === 'alerts' && <AlertsSubPanel uid={displayUser.uid} />}
+              {activeTab === 'controls' && (
+                <ControlsSubPanel
+                  userDetail={displayUser}
+                  canWrite={canWrite}
+                  onRefreshDetail={() => {
+                    refreshDetail()
+                    onUpdate?.()
+                  }}
+                  onDeleted={() => {
+                    onUpdate?.()
+                    onClose?.()
+                  }}
+                />
+              )}
+            </div>
           </div>
 
-          {/* Tabs */}
-          <div className="flex items-center gap-1 px-4 py-3 border-b border-border/50 flex-shrink-0">
-            {tabs.map(({ id, label, icon: Icon, count }) => (
-              <button
-                key={id}
-                onClick={() => setActiveTab(id)}
-                className={clsx(
-                  'flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold transition-all',
-                  activeTab === id
-                    ? 'bg-primary/15 text-primary'
-                    : 'text-textMuted hover:text-textPrimary hover:bg-white/5'
-                )}
-              >
-                <Icon className="w-3.5 h-3.5" />
-                {label}
-                {count !== undefined && (
-                  <span className={clsx(
-                    'text-[10px] font-bold px-1.5 py-0.5 rounded-full',
-                    activeTab === id ? 'bg-primary/20 text-primary' : 'bg-surface text-textMuted border border-border'
-                  )}>
-                    {count}
-                  </span>
-                )}
-              </button>
-            ))}
-          </div>
-
-          {/* Tab content */}
-          <div className="flex-1 p-4 overflow-y-auto scrollbar-hide">
-            {activeTab === 'watchlist' && (
-              <WatchlistSubPanel uid={displayUser.uid} canWrite={canWrite} onDelete={() => onUpdate?.({ ...displayUser, watchlistCount: Math.max(0, (displayUser.watchlistCount || 0) - 1) })} />
-            )}
-            {activeTab === 'devices' && <DevicesSubPanel uid={displayUser.uid} canWrite={canWrite} />}
-            {activeTab === 'pans' && <FamilyPansSubPanel uid={displayUser.uid} canWrite={canWrite} onCountChange={setPanCount} />}
-            {activeTab === 'alerts' && <AlertsSubPanel uid={displayUser.uid} />}
-            {activeTab === 'controls' && (
-              <ControlsSubPanel
-                userDetail={displayUser}
-                canWrite={canWrite}
-                onRefreshDetail={() => {
-                  refreshDetail()
-                  onUpdate?.()
-                }}
-                onDeleted={() => {
-                  onUpdate?.()
-                  onClose?.()
-                }}
-              />
-            )}
-          </div>
-
-          {/* Footer: Prefs quick view */}
+          {/* ── Pinned Notification Preferences Strip ── */}
           {displayUser.prefs && (
-            <div className="p-4 border-t border-border/50 flex-shrink-0">
-              <p className="text-xs font-semibold text-textMuted uppercase tracking-wider mb-2">Notification Preferences</p>
-              <div className="flex flex-wrap gap-2">
+            <div className="px-4 sm:px-6 py-3.5 border-t border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-[#16161D] shrink-0">
+              <div className="flex items-center justify-between gap-2 mb-2">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-textMuted">
+                  Notification Preferences
+                </span>
+                {canWrite && activeTab !== 'controls' && (
+                  <button
+                    type="button"
+                    onClick={jumpToControls}
+                    className="text-[11px] font-semibold text-primary hover:underline"
+                  >
+                    Edit in Controls →
+                  </button>
+                )}
+              </div>
+              <div className="flex flex-wrap gap-1.5">
                 {[
                   { key: 'telegramEnabled', label: 'Telegram' },
-                  { key: 'notifyWatchlist', label: 'Watchlist Notifs' },
-                  { key: 'notifyAllAnnouncements', label: 'All Announcements' },
+                  { key: 'notifyWatchlist', label: 'Watchlist' },
+                  { key: 'notifyAllAnnouncements', label: 'All Filings' },
                   { key: 'notifyIpoAllotment', label: 'IPO Allotment' },
                   { key: 'notifyIpoClosing', label: 'IPO Closing' },
-                ].map(({ key, label }) => (
-                  <span
-                    key={key}
-                    className={clsx(
-                      'text-[10px] px-2 py-1 rounded-full border font-semibold',
-                      displayUser.prefs[key] !== false
-                        ? 'bg-success/10 text-success border-success/20'
-                        : 'bg-surface text-textMuted border-border'
-                    )}
-                  >
-                    {displayUser.prefs[key] !== false ? '✓' : '✗'} {label}
-                  </span>
-                ))}
+                ].map(({ key, label }) => {
+                  const enabled = key === 'notifyAllAnnouncements'
+                    ? displayUser.prefs[key] === true
+                    : displayUser.prefs[key] !== false
+                  return (
+                    <span
+                      key={key}
+                      className={clsx(
+                        'text-[10px] px-2.5 py-1 rounded-full border font-semibold',
+                        enabled
+                          ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-400 dark:border-emerald-500/30'
+                          : 'bg-white text-slate-500 border-slate-200 dark:bg-[#121217] dark:text-zinc-400 dark:border-zinc-700'
+                      )}
+                    >
+                      {enabled ? '✓' : '✗'} {label}
+                    </span>
+                  )
+                })}
               </div>
               {blockedCount > 0 && (
                 <div className="mt-2 flex items-center gap-1.5">
-                  <Tag className="w-3 h-3 text-warning" />
-                  <p className="text-xs text-textMuted">{blockedCount} blocked categor{blockedCount > 1 ? 'ies' : 'y'}</p>
+                  <Tag className="w-3 h-3 text-amber-500" />
+                  <p className="text-[11px] text-textMuted">
+                    {blockedCount} blocked categor{blockedCount > 1 ? 'ies' : 'y'}
+                  </p>
                 </div>
               )}
             </div>
           )}
-        </motion.div>
+        </motion.aside>
       </div>
 
       {showRejectModal && (
         <RejectUserModal
-          user={user}
+          user={displayUser}
           onClose={() => setShowRejectModal(false)}
           onSuccess={() => {
+            refreshDetail()
             onUpdate?.()
           }}
         />
@@ -819,18 +1104,33 @@ export default function UserDrawer({ user, onClose, onUpdate }) {
 
       {showPlanModal && (
         <PlanEditModal
-          user={user}
+          user={displayUser}
           onClose={() => setShowPlanModal(false)}
           onSuccess={(membership) => {
-            if (user) {
-              user.plan = membership.plan
-              user.planStatus = membership.planStatus
-              user.planExpiresAt = membership.planExpiresAt
-            }
+            setFullUser(prev => prev ? {
+              ...prev,
+              plan: membership.plan,
+              planStatus: membership.planStatus,
+              planExpiresAt: membership.planExpiresAt,
+              pendingPlanRequest: null,
+            } : prev)
+            refreshDetail()
             onUpdate?.()
           }}
         />
       )}
-    </AnimatePresence>
+
+      {showRoleModal && (
+        <RoleEditModal
+          user={displayUser}
+          onClose={() => setShowRoleModal(false)}
+          onSuccess={() => {
+            refreshDetail()
+            onUpdate?.()
+          }}
+        />
+      )}
+    </>,
+    document.body
   )
 }

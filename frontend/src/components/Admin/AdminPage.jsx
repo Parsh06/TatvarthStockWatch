@@ -489,29 +489,29 @@ export default function AdminPage() {
   return (
     <div className="space-y-6 pb-12">
       {/* ── Top Header & Global Status Ribbon ──────────────────────────────── */}
-      <div className="glass-panel p-6 rounded-3xl border border-border relative overflow-hidden">
+      <div className="bg-white dark:bg-[#121217] p-5 sm:p-6 rounded-2xl sm:rounded-3xl border border-slate-200 dark:border-zinc-800 relative overflow-hidden shadow-sm">
         <div className="absolute top-0 right-0 w-96 h-96 bg-primary/5 rounded-full blur-3xl -z-10 pointer-events-none" />
 
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-5">
           <div className="flex items-start sm:items-center gap-4">
-            <div className="w-13 h-13 rounded-2xl bg-gradient-to-tr from-amber-500/25 to-primary/20 border border-amber-500/30 flex items-center justify-center flex-shrink-0 shadow-lg shadow-amber-500/10">
-              <ShieldCheck className="w-7 h-7 text-amber-400" />
+            <div className="w-12 h-12 rounded-2xl bg-gradient-to-tr from-amber-500/20 to-primary/20 border border-amber-500/30 flex items-center justify-center flex-shrink-0 shadow-sm">
+              <ShieldCheck className="w-6 h-6 text-amber-500 dark:text-amber-400" />
             </div>
-            <div>
-              <div className="flex items-center gap-3 flex-wrap">
+            <div className="min-w-0">
+              <div className="flex items-center gap-2.5 flex-wrap">
                 <h1 className="text-xl sm:text-2xl font-bold font-display text-textPrimary tracking-tight">
                   StockWatch Mission Control
                 </h1>
                 <ReadOnlyBadge canWrite={canWrite} />
               </div>
-              <div className="flex items-center gap-3 text-xs text-textMuted mt-1 flex-wrap">
+              <div className="flex items-center gap-2.5 text-xs text-textMuted mt-1 flex-wrap">
                 <span>
-                  Admin Role: <strong className="text-amber-400 capitalize">{role}</strong>
+                  Admin Role: <strong className="text-amber-600 dark:text-amber-400 capitalize">{role}</strong>
                 </span>
                 <span>•</span>
                 <span>
                   Entitlements:{' '}
-                  <span className="font-mono text-[11px] text-textPrimary bg-white/5 px-2 py-0.5 rounded-md border border-white/10">
+                  <span className="font-mono text-[11px] text-textPrimary bg-slate-100 dark:bg-[#18181F] px-2 py-0.5 rounded-md border border-slate-200 dark:border-zinc-800">
                     Read: {String(entitlements?.read)} | Write: {String(entitlements?.write)}
                   </span>
                 </span>
@@ -735,7 +735,7 @@ export default function AdminPage() {
                   'flex flex-col gap-1 p-4 rounded-2xl border text-left transition-all',
                   canWrite
                     ? 'bg-surface hover:bg-surfaceHover border-border hover:border-primary/50 group'
-                    : 'bg-surface/50 opacity-60 cursor-not-allowed border-border'
+                    : 'bg-slate-100 dark:bg-[#18181F] opacity-60 cursor-not-allowed border-slate-200 dark:border-zinc-800'
                 )}
               >
                 <div className="flex items-center justify-between">
@@ -756,7 +756,7 @@ export default function AdminPage() {
                   'flex flex-col gap-1 p-4 rounded-2xl border text-left transition-all',
                   canWrite
                     ? 'bg-surface hover:bg-surfaceHover border-border hover:border-amber-500/50 group'
-                    : 'bg-surface/50 opacity-60 cursor-not-allowed border-border'
+                    : 'bg-slate-100 dark:bg-[#18181F] opacity-60 cursor-not-allowed border-slate-200 dark:border-zinc-800'
                 )}
               >
                 <div className="flex items-center justify-between">
@@ -777,7 +777,7 @@ export default function AdminPage() {
                   'flex flex-col gap-1 p-4 rounded-2xl border text-left transition-all',
                   canWrite
                     ? 'bg-surface hover:bg-surfaceHover border-border hover:border-accent-teal/50 group'
-                    : 'bg-surface/50 opacity-60 cursor-not-allowed border-border'
+                    : 'bg-slate-100 dark:bg-[#18181F] opacity-60 cursor-not-allowed border-slate-200 dark:border-zinc-800'
                 )}
               >
                 <div className="flex items-center justify-between">
@@ -798,7 +798,7 @@ export default function AdminPage() {
                   'flex flex-col gap-1 p-4 rounded-2xl border text-left transition-all',
                   canWrite
                     ? 'bg-surface hover:bg-surfaceHover border-border hover:border-primary/50 group'
-                    : 'bg-surface/50 opacity-60 cursor-not-allowed border-border'
+                    : 'bg-slate-100 dark:bg-[#18181F] opacity-60 cursor-not-allowed border-slate-200 dark:border-zinc-800'
                 )}
               >
                 <div className="flex items-center justify-between">
@@ -819,7 +819,7 @@ export default function AdminPage() {
                   'flex flex-col gap-1 p-4 rounded-2xl border text-left transition-all',
                   canWrite
                     ? 'bg-surface hover:bg-surfaceHover border-border hover:border-indigo-400/50 group'
-                    : 'bg-surface/50 opacity-60 cursor-not-allowed border-border'
+                    : 'bg-slate-100 dark:bg-[#18181F] opacity-60 cursor-not-allowed border-slate-200 dark:border-zinc-800'
                 )}
               >
                 <div className="flex items-center justify-between">
@@ -840,7 +840,7 @@ export default function AdminPage() {
                   'flex flex-col gap-1 p-4 rounded-2xl border text-left transition-all',
                   canWrite
                     ? 'bg-surface hover:bg-surfaceHover border-border hover:border-amber-500/50 group'
-                    : 'bg-surface/50 opacity-60 cursor-not-allowed border-border'
+                    : 'bg-slate-100 dark:bg-[#18181F] opacity-60 cursor-not-allowed border-slate-200 dark:border-zinc-800'
                 )}
               >
                 <div className="flex items-center justify-between">
@@ -861,7 +861,7 @@ export default function AdminPage() {
                   'flex flex-col gap-1 p-4 rounded-2xl border text-left transition-all',
                   canWrite
                     ? 'bg-surface hover:bg-surfaceHover border-border hover:border-emerald-500/50 group'
-                    : 'bg-surface/50 opacity-60 cursor-not-allowed border-border'
+                    : 'bg-slate-100 dark:bg-[#18181F] opacity-60 cursor-not-allowed border-slate-200 dark:border-zinc-800'
                 )}
               >
                 <div className="flex items-center justify-between">
@@ -882,7 +882,7 @@ export default function AdminPage() {
                   'flex flex-col gap-1 p-4 rounded-2xl border text-left transition-all',
                   canWrite
                     ? 'bg-surface hover:bg-surfaceHover border-border hover:border-danger/50 group'
-                    : 'bg-surface/50 opacity-60 cursor-not-allowed border-border'
+                    : 'bg-slate-100 dark:bg-[#18181F] opacity-60 cursor-not-allowed border-slate-200 dark:border-zinc-800'
                 )}
               >
                 <div className="flex items-center justify-between">
@@ -903,7 +903,7 @@ export default function AdminPage() {
                   'flex flex-col gap-1 p-4 rounded-2xl border text-left transition-all',
                   canWrite
                     ? 'bg-surface hover:bg-surfaceHover border-border hover:border-primary/50 group'
-                    : 'bg-surface/50 opacity-60 cursor-not-allowed border-border'
+                    : 'bg-slate-100 dark:bg-[#18181F] opacity-60 cursor-not-allowed border-slate-200 dark:border-zinc-800'
                 )}
               >
                 <div className="flex items-center justify-between">
@@ -1561,7 +1561,7 @@ export default function AdminPage() {
               </div>
             </div>
 
-            <form onSubmit={handleSearchWatchlist} className="flex gap-2">
+            <form onSubmit={handleSearchWatchlist} className="flex flex-col sm:flex-row gap-2">
               <div className="relative flex-1">
                 <Search className="w-4 h-4 text-textMuted absolute left-3.5 top-1/2 -translate-y-1/2" />
                 <input
@@ -1569,13 +1569,13 @@ export default function AdminPage() {
                   placeholder="Enter Scrip Code (e.g. 500570) or Symbol / Name (e.g. TATA, RELIANCE)..."
                   value={reverseQuery}
                   onChange={e => setReverseQuery(e.target.value)}
-                  className="w-full pl-10 pr-4 py-2.5 text-xs bg-surface border border-border rounded-xl text-textPrimary focus:outline-none focus:border-primary/50 transition"
+                  className="w-full pl-10 pr-4 py-2.5 text-xs bg-white dark:bg-[#09090B] border border-slate-200 dark:border-zinc-800 rounded-xl text-textPrimary focus:outline-none focus:border-primary transition"
                 />
               </div>
               <button
                 type="submit"
                 disabled={reverseLoading || !reverseQuery.trim()}
-                className="px-5 py-2.5 rounded-xl text-xs font-semibold bg-primary text-white hover:bg-blue-600 transition disabled:opacity-50 flex items-center gap-1.5 shadow-sm"
+                className="px-5 py-2.5 rounded-xl text-xs font-semibold bg-primary text-white hover:bg-primaryHover transition disabled:opacity-50 flex items-center justify-center gap-1.5 shadow-sm shrink-0"
               >
                 {reverseLoading ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Eye className="w-3.5 h-3.5" />}
                 <span>Inspect</span>
@@ -1583,8 +1583,8 @@ export default function AdminPage() {
             </form>
 
             {reverseResults && (
-              <div className="mt-3 bg-surface rounded-2xl border border-border overflow-hidden">
-                <div className="px-4 py-2.5 border-b border-border/40 text-xs font-semibold text-textPrimary flex justify-between items-center bg-white/[0.02]">
+              <div className="mt-3 bg-white dark:bg-[#121217] rounded-2xl border border-slate-200 dark:border-zinc-800 overflow-hidden">
+                <div className="px-4 py-2.5 border-b border-slate-200 dark:border-zinc-800 text-xs font-semibold text-textPrimary flex justify-between items-center bg-slate-50 dark:bg-[#16161D]">
                   <span>
                     Found {reverseResults.count} watchlist entries across {reverseResults.distinctUsers} distinct users
                   </span>
@@ -1598,24 +1598,24 @@ export default function AdminPage() {
                 {reverseResults.results.length === 0 ? (
                   <p className="text-xs text-textMuted text-center py-6">No users are currently tracking this equity</p>
                 ) : (
-                  <div className="max-h-60 overflow-y-auto">
-                    <table className="w-full text-left text-xs">
-                      <thead className="text-[11px] uppercase tracking-wider text-textMuted border-b border-border/30 bg-surface/50">
+                  <div className="max-h-64 overflow-y-auto overflow-x-auto">
+                    <table className="w-full text-left text-xs border-collapse">
+                      <thead className="text-[11px] uppercase tracking-wider text-slate-600 dark:text-zinc-400 border-b border-slate-200 dark:border-zinc-800 bg-slate-100 dark:bg-[#16161D]">
                         <tr>
-                          <th className="px-4 py-2">User Email</th>
-                          <th className="px-4 py-2">Stock Name</th>
-                          <th className="px-4 py-2">Scrip Code</th>
-                          <th className="px-4 py-2">Exchange</th>
+                          <th className="px-4 py-2.5 whitespace-nowrap">User Email</th>
+                          <th className="px-4 py-2.5 whitespace-nowrap">Stock Name</th>
+                          <th className="px-4 py-2.5 whitespace-nowrap">Scrip Code</th>
+                          <th className="px-4 py-2.5 whitespace-nowrap">Exchange</th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-border/20">
+                      <tbody className="divide-y divide-slate-200/70 dark:divide-zinc-800/80">
                         {reverseResults.results.map((r, i) => (
-                          <tr key={i} className="hover:bg-white/[0.02]">
-                            <td className="px-4 py-2.5 font-medium text-textPrimary">{r.userEmail}</td>
-                            <td className="px-4 py-2.5 text-textPrimary">{r.scriptName}</td>
-                            <td className="px-4 py-2.5 font-mono text-[11px] text-textMuted">{r.ltdCode || '—'}</td>
-                            <td className="px-4 py-2.5">
-                              <span className="px-2 py-0.5 rounded text-[10px] font-mono bg-white/5 border border-white/10">
+                          <tr key={i} className="hover:bg-slate-50 dark:hover:bg-[#18181F] transition-colors">
+                            <td className="px-4 py-2.5 font-medium text-textPrimary whitespace-nowrap">{r.userEmail}</td>
+                            <td className="px-4 py-2.5 text-textPrimary whitespace-nowrap">{r.scriptName}</td>
+                            <td className="px-4 py-2.5 font-mono text-[11px] text-textMuted whitespace-nowrap">{r.ltdCode || '—'}</td>
+                            <td className="px-4 py-2.5 whitespace-nowrap">
+                              <span className="px-2 py-0.5 rounded text-[10px] font-mono bg-slate-100 dark:bg-[#18181F] border border-slate-200 dark:border-zinc-700 text-textPrimary">
                                 {r.exchange}
                               </span>
                             </td>
@@ -1634,6 +1634,7 @@ export default function AdminPage() {
             users={users}
             loading={loading}
             canWrite={canWrite}
+            selectedUid={drawerUser?.uid}
             onViewUser={(u) => setDrawerUser(u)}
             onEditRole={(u) => setRoleModalUser(u)}
             onEditPlan={(u) => setPlanModalUser(u)}
@@ -1827,76 +1828,67 @@ export default function AdminPage() {
         <MarketHolidaysTab canWrite={canWrite} />
       )}
 
-      {/* ── Slide-over User Detail Drawer ───────────────────────────────────── */}
-      <AnimatePresence>
-        {drawerUser && (
-          <UserDrawer
-            user={drawerUser}
-            canWrite={canWrite}
-            onClose={() => setDrawerUser(null)}
-            onUpdate={() => {
-              fetchUsers()
-              fetchStats()
-              fetchAuditLogs()
-            }}
-            onDeleteWatchlist={() => {
-              fetchUsers()
-              fetchStats()
-            }}
-          />
-        )}
-      </AnimatePresence>
+      {/* ── Slide-over User Detail Drawer (Portaled to body) ────────────── */}
+      {drawerUser && (
+        <UserDrawer
+          user={drawerUser}
+          onClose={() => setDrawerUser(null)}
+          onUpdate={() => {
+            fetchUsers()
+            fetchStats()
+            fetchAuditLogs()
+          }}
+          onDeleteWatchlist={() => {
+            fetchUsers()
+            fetchStats()
+          }}
+        />
+      )}
 
-      {/* ── Role & Entitlement Edit Modal ───────────────────────────────────── */}
-      <AnimatePresence>
-        {roleModalUser && (
-          <RoleEditModal
-            user={roleModalUser}
-            canWrite={canWrite}
-            onClose={() => setRoleModalUser(null)}
-            onSuccess={() => {
-              setRoleModalUser(null)
-              fetchUsers()
-              fetchStats()
-              fetchAuditLogs()
-              refreshAdminProfile()
-            }}
-          />
-        )}
-      </AnimatePresence>
+      {/* ── Role & Entitlement Edit Modal (Portaled to body) ──────────────── */}
+      {roleModalUser && (
+        <RoleEditModal
+          user={roleModalUser}
+          canWrite={canWrite}
+          onClose={() => setRoleModalUser(null)}
+          onSuccess={() => {
+            setRoleModalUser(null)
+            fetchUsers()
+            fetchStats()
+            fetchAuditLogs()
+            refreshAdminProfile()
+          }}
+        />
+      )}
 
-      {/* ── Disable User Account Modal ──────────────────────────────────────── */}
-      <AnimatePresence>
-        {disableModalUser && (
-          <DisableUserModal
-            user={disableModalUser}
-            canWrite={canWrite}
-            onClose={() => setDisableModalUser(null)}
-            onSuccess={() => {
-              setDisableModalUser(null)
-              fetchUsers()
-              fetchStats()
-              fetchAuditLogs()
-            }}
-          />
-        )}
-      </AnimatePresence>
+      {/* ── Disable User Account Modal (Portaled to body) ─────────────────── */}
+      {disableModalUser && (
+        <DisableUserModal
+          user={disableModalUser}
+          canWrite={canWrite}
+          onClose={() => setDisableModalUser(null)}
+          onSuccess={() => {
+            setDisableModalUser(null)
+            fetchUsers()
+            fetchStats()
+            fetchAuditLogs()
+          }}
+        />
+      )}
 
-      {/* ── Membership Plan Edit Modal ───────────────────────────────────────── */}
-      <AnimatePresence>
-        {planModalUser && (
-          <PlanEditModal
-            user={planModalUser}
-            onClose={() => setPlanModalUser(null)}
-            onSuccess={() => {
-              setPlanModalUser(null)
-              fetchUsers()
-              fetchStats()
-              fetchAuditLogs()
-            }}
-          />
-        )}
-      </AnimatePresence>
+      {/* ── Membership Plan Edit Modal (Portaled to body) ─────────────────── */}
+      {planModalUser && (
+        <PlanEditModal
+          user={planModalUser}
+          onClose={() => setPlanModalUser(null)}
+          onSuccess={() => {
+            setPlanModalUser(null)
+            fetchUsers()
+            fetchStats()
+            fetchAuditLogs()
+          }}
+        />
+      )}
     </div>
   )
 }

@@ -1,5 +1,6 @@
-import { useState, useCallback } from 'react'
-import { motion, AnimatePresence } from 'framer-motion'
+import { useState, useCallback, useEffect } from 'react'
+import { createPortal } from 'react-dom'
+import { motion } from 'framer-motion'
 import { X, ShieldCheck, ShieldX, Loader2 } from 'lucide-react'
 import { apiClient } from '../../services/apiClient'
 import toast from 'react-hot-toast'
@@ -50,17 +51,25 @@ export default function RoleEditModal({ user, onClose, onSuccess }) {
     }
   }, [user.uid, selectedRole, readEntitlement, writeEntitlement, onSuccess, onClose])
 
-  return (
-    <AnimatePresence>
-      <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
-        <motion.div
-          initial={{ opacity: 0, scale: 0.94, y: 12 }}
-          animate={{ opacity: 1, scale: 1, y: 0 }}
-          exit={{ opacity: 0, scale: 0.94, y: 12 }}
-          transition={{ duration: 0.22, ease: 'easeOut' }}
-          className="glass-panel w-full max-w-md p-6 rounded-2xl relative"
-          onClick={e => e.stopPropagation()}
-        >
+  useEffect(() => {
+    const onKey = (e) => { if (e.key === 'Escape') onClose?.() }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [onClose])
+
+  return createPortal(
+    <div
+      className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-black/65 backdrop-blur-sm"
+      onClick={onClose}
+    >
+      <motion.div
+        initial={{ opacity: 0, scale: 0.95, y: 12 }}
+        animate={{ opacity: 1, scale: 1, y: 0 }}
+        exit={{ opacity: 0, scale: 0.95, y: 12 }}
+        transition={{ duration: 0.2, ease: 'easeOut' }}
+        className="w-full max-w-md p-6 rounded-3xl relative max-h-[90dvh] overflow-y-auto overscroll-contain bg-white dark:bg-[#121217] border border-slate-200 dark:border-zinc-800 shadow-2xl"
+        onClick={e => e.stopPropagation()}
+      >
           {/* Header */}
           <div className="flex items-center justify-between mb-6">
             <div>
@@ -168,7 +177,7 @@ export default function RoleEditModal({ user, onClose, onSuccess }) {
             </button>
           </div>
         </motion.div>
-      </div>
-    </AnimatePresence>
+      </div>,
+    document.body
   )
 }

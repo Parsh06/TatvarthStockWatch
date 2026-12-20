@@ -1,6 +1,7 @@
-import { useState } from 'react'
-import { motion, AnimatePresence } from 'framer-motion'
-import { X, Crown, ShieldAlert, Check, Loader2, Sparkles, Calendar, FileText, ArrowRight } from 'lucide-react'
+import { useState, useEffect } from 'react'
+import { createPortal } from 'react-dom'
+import { motion } from 'framer-motion'
+import { X, Crown, ShieldAlert, Check, Loader2, Receipt } from 'lucide-react'
 import clsx from 'clsx'
 import { apiClient } from '../../services/apiClient'
 import toast from 'react-hot-toast'
@@ -40,12 +41,19 @@ const DURATIONS = [
 ]
 
 export default function PlanEditModal({ user, onClose, onSuccess }) {
+  const pendingReq = user?.pendingPlanRequest || null
   const currentPlan = user?.plan || 'basic'
-  const [selectedPlan, setSelectedPlan] = useState(currentPlan)
-  const [duration, setDuration] = useState('1m')
-  const [notes, setNotes] = useState('')
+  const [selectedPlan, setSelectedPlan] = useState(pendingReq?.planId || currentPlan)
+  const [duration, setDuration] = useState(pendingReq?.billingCycle === 'annual' ? '1y' : '1m')
+  const [notes, setNotes] = useState(pendingReq?.paymentRef ? `Verified UPI UTR: ${pendingReq.paymentRef}` : '')
   const [saving, setSaving] = useState(false)
   const [revoking, setRevoking] = useState(false)
+
+  useEffect(() => {
+    const onKey = (e) => { if (e.key === 'Escape') onClose?.() }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [onClose])
 
   const isExpired = user?.planStatus === 'expired'
   const expiresAt = user?.planExpiresAt
@@ -94,38 +102,56 @@ export default function PlanEditModal({ user, onClose, onSuccess }) {
     }
   }
 
-  return (
-    <AnimatePresence>
-      <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
-        <motion.div
-          initial={{ opacity: 0, scale: 0.94, y: 12 }}
-          animate={{ opacity: 1, scale: 1, y: 0 }}
-          exit={{ opacity: 0, scale: 0.94, y: 12 }}
-          transition={{ duration: 0.22, ease: 'easeOut' }}
-          className="glass-panel w-full max-w-lg p-6 rounded-3xl relative max-h-[92vh] overflow-y-auto scrollbar-hide shadow-2xl"
-          onClick={e => e.stopPropagation()}
-        >
-          {/* Header */}
-          <div className="flex items-center justify-between pb-4 border-b border-border mb-5">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-2xl bg-gradient-to-tr from-amber-500/20 to-primary/20 border border-amber-500/30 flex items-center justify-center text-amber-400">
-                <Crown className="w-5 h-5" />
-              </div>
-              <div>
-                <h2 className="text-lg font-bold text-textPrimary font-display">Manage Membership Tier</h2>
-                <p className="text-xs text-textMuted mt-0.5 truncate max-w-[280px]">
-                  {user.displayName || user.email} · Current: <span className="font-bold uppercase text-textPrimary">{currentPlan}</span>
-                  {expiresAt && ` · Exp: ${new Date(expiresAt).toLocaleDateString('en-IN')}`}
-                </p>
-              </div>
+  return createPortal(
+    <div
+      className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-black/65 backdrop-blur-sm"
+      onClick={onClose}
+    >
+      <motion.div
+        initial={{ opacity: 0, scale: 0.95, y: 12 }}
+        animate={{ opacity: 1, scale: 1, y: 0 }}
+        exit={{ opacity: 0, scale: 0.95, y: 12 }}
+        transition={{ duration: 0.2, ease: 'easeOut' }}
+        className="w-full max-w-lg p-5 sm:p-6 rounded-3xl relative max-h-[90dvh] overflow-y-auto overscroll-contain bg-white dark:bg-[#121217] border border-slate-200 dark:border-zinc-800 shadow-2xl"
+        onClick={e => e.stopPropagation()}
+      >
+        {/* Header */}
+        <div className="flex items-center justify-between pb-4 border-b border-slate-200 dark:border-zinc-800 mb-5">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-10 h-10 rounded-2xl bg-gradient-to-tr from-amber-500/20 to-primary/20 border border-amber-500/30 flex items-center justify-center text-amber-500 shrink-0">
+              <Crown className="w-5 h-5" />
             </div>
-            <button
-              onClick={onClose}
-              className="p-2 rounded-xl text-textMuted hover:text-textPrimary hover:bg-slate-100 dark:hover:bg-white/5 transition"
-            >
-              <X className="w-5 h-5" />
-            </button>
+            <div className="min-w-0">
+              <h2 className="text-base sm:text-lg font-bold text-textPrimary font-display">Manage Membership Tier</h2>
+              <p className="text-xs text-textMuted mt-0.5 truncate">
+                {user.displayName || user.email} · Current: <span className="font-bold uppercase text-textPrimary">{currentPlan}</span>
+                {expiresAt && ` · Exp: ${new Date(expiresAt).toLocaleDateString('en-IN')}`}
+              </p>
+            </div>
           </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-2 rounded-xl text-textMuted hover:text-textPrimary hover:bg-slate-100 dark:hover:bg-white/10 transition shrink-0"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        {/* Pending UPI Payment Verification Banner */}
+        {pendingReq && (
+          <div className="mb-4 p-3.5 rounded-2xl bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 flex items-start gap-2.5 text-xs">
+            <Receipt className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+            <div className="min-w-0">
+              <p className="font-bold text-amber-900 dark:text-amber-300">
+                Submitted UPI Request: <span className="uppercase">{pendingReq.planId}</span> ({pendingReq.billingCycle || 'monthly'})
+              </p>
+              <p className="font-mono text-amber-800 dark:text-amber-400 mt-0.5 break-all">
+                UTR / Ref: {pendingReq.paymentRef}
+              </p>
+            </div>
+          </div>
+        )}
 
           {/* Current Status Pill */}
           <div className="mb-5 p-3 rounded-2xl bg-slate-50 dark:bg-white/[0.02] border border-slate-200 dark:border-border flex items-center justify-between text-xs">
@@ -262,7 +288,7 @@ export default function PlanEditModal({ user, onClose, onSuccess }) {
             </div>
           </div>
         </motion.div>
-      </div>
-    </AnimatePresence>
+      </div>,
+    document.body
   )
 }

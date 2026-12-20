@@ -416,8 +416,8 @@ export default function MarketHolidaysTab({ canWrite }) {
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead className="bg-surface/50 text-textMuted uppercase tracking-wider font-semibold border-b border-border">
+            <table className="w-full text-left text-xs border-collapse">
+              <thead className="bg-slate-100 dark:bg-[#16161D] text-slate-600 dark:text-zinc-400 text-[11px] uppercase tracking-wider font-semibold border-b border-slate-200 dark:border-zinc-800">
                 <tr>
                   <th className="py-3 px-4">Date</th>
                   <th className="py-3 px-4">Holiday Name</th>
@@ -435,7 +435,7 @@ export default function MarketHolidaysTab({ canWrite }) {
                     <tr
                       key={h.date}
                       className={clsx(
-                        'hover:bg-surfaceHover/50 transition-colors',
+                        'hover:bg-slate-50 dark:hover:bg-[#18181F] transition-colors',
                         isToday && 'bg-amber-500/5 dark:bg-amber-500/10'
                       )}
                     >

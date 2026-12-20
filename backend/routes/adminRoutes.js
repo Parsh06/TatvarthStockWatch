@@ -117,6 +117,7 @@ module.exports = function adminRoutes(verifyToken, requireAdmin) {
       planAssignedBy: profileData.planAssignedBy || null,
       planNotes: profileData.planNotes || null,
       planHistory: Array.isArray(profileData.planHistory) ? profileData.planHistory : [],
+      pendingPlanRequest: profileData.pendingPlanRequest || null,
       dailyAiUsage: profileData.dailyAiUsage || { date: null, count: 0 },
       watchlistCount,
     };
@@ -700,6 +701,7 @@ module.exports = function adminRoutes(verifyToken, requireAdmin) {
         planExpiresAt: planExpiresAt ? admin.firestore.Timestamp.fromDate(planExpiresAt) : null,
         planAssignedBy: actorUid,
         planNotes: (notes && notes.trim()) || null,
+        ...(targetPlan !== 'basic' ? { pendingPlanRequest: admin.firestore.FieldValue.delete() } : {}),
         planHistory: admin.firestore.FieldValue.arrayUnion({
           plan: targetPlan,
           action: targetPlan === 'basic' ? 'RESET_BASIC' : 'UPGRADE',
